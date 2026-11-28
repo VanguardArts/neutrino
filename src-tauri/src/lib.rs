@@ -7,6 +7,7 @@
 
 mod audio;
 mod commands;
+mod decoder;
 mod metadata;
 mod store;
 

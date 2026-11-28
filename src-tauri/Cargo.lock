@@ -2580,6 +2580,7 @@ dependencies = [
  "rodio",
  "rusqlite",
  "serde",
+ "symphonia",
  "tauri",
  "tauri-build",
  "tauri-plugin-dialog",

@@ -5,11 +5,10 @@
 //! PipeWire/PulseAudio) on Linux. No external binaries are spawned.
 
 use std::fs::File;
-use std::io::BufReader;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use rodio::{Decoder, OutputStream, Sink, Source};
+use rodio::{OutputStream, Sink, Source};
 
 /// `rodio::OutputStream` wraps a `cpal::Stream`, which is marked `!Send`/
 /// `!Sync` via a `PhantomData<*mut ()>`. In practice the stream is only ever
@@ -60,8 +59,9 @@ impl Player {
 
     pub fn play(&mut self, path: &str) -> Result<(), String> {
         let file = File::open(path).map_err(|e| format!("open file: {e}"))?;
-        // `BufReader` + a seekable `File` lets the decoder seek backwards.
-        let source = Decoder::new(BufReader::new(file)).map_err(|e| format!("decode: {e}"))?;
+        // Direct symphonia decoder; the extension hint helps probe MP4/M4A.
+        let extension = Path::new(path).extension().and_then(|e| e.to_str());
+        let source = crate::decoder::Decoder::new(file, extension).map_err(|e| format!("decode: {e}"))?;
         let duration = source.total_duration();
 
         self.sink.stop();
