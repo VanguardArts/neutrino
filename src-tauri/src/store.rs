@@ -47,10 +47,6 @@ impl StoreState {
         Ok(conn)
     }
 
-    pub fn ready(&self) -> bool {
-        self.inner.lock().map(|g| g.is_some()).unwrap_or(false)
-    }
-
     pub fn get(&self, collection: &str, key: &str) -> Result<Option<String>, String> {
         let mut guard = self.connection()?;
         if guard.is_none() {

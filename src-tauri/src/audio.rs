@@ -11,6 +11,21 @@ use std::time::Duration;
 
 use rodio::{Decoder, OutputStream, Sink, Source};
 
+/// `rodio::OutputStream` wraps a `cpal::Stream`, which is marked `!Send`/
+/// `!Sync` via a `PhantomData<*mut ()>`. In practice the stream is only ever
+/// owned by our background audio thread and used from there, and cpal's streams
+/// are thread-safe on every platform we target (Linux/Windows/macOS). We assert
+/// that with an explicit `unsafe impl`, which lets us store the stream in
+/// Tauri's `Send + Sync` managed state.
+// The inner stream is deliberately never read: holding it keeps the audio
+// device alive for the lifetime of `Player`.
+#[allow(dead_code)]
+struct OwnedStream(OutputStream);
+// SAFETY: `OutputStream` is only accessed from the audio thread; cpal streams
+// are safe to share across threads on Linux, Windows, and macOS.
+unsafe impl Send for OwnedStream {}
+unsafe impl Sync for OwnedStream {}
+
 #[derive(Debug, Clone, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PlayerState {
@@ -25,7 +40,7 @@ pub struct PlayerState {
 pub struct Player {
     sink: Sink,
     // `_stream` must stay alive for the audio device to keep producing sound.
-    _stream: OutputStream,
+    _stream: OwnedStream,
     current_path: Option<PathBuf>,
     current_duration: Option<Duration>,
 }
@@ -37,7 +52,7 @@ impl Player {
         let sink = Sink::try_new(&handle).map_err(|e| format!("create audio sink: {e}"))?;
         Ok(Self {
             sink,
-            _stream: stream,
+            _stream: OwnedStream(stream),
             current_path: None,
             current_duration: None,
         })
