@@ -39,8 +39,8 @@
   },
   "bundle": {
     "active": true,
-    "targets": ["deb", "rpm", "appimage", "nsis", "app", "dmg"],
-    "category": "Audio",
+    "targets": ["deb", "rpm", "appimage", "nsis", "msi", "app", "dmg"],
+    "category": "Music",
     "publisher": "Vanguard Arts SRL",
     "copyright": "© Vanguard Arts SRL",
     "shortDescription": "A local-first music player.",
