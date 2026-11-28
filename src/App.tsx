@@ -1,0 +1,597 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { open } from '@tauri-apps/plugin-dialog';
+import { Button } from './ui/button';
+import { Slider } from './ui/slider';
+import { Empty } from './ui/empty';
+import { cn } from './lib/utils';
+import { formatTime } from './lib/format';
+import type { PlayerState, PlaybackMode, Track } from './types';
+import {
+  getState,
+  isTauri,
+  pause,
+  play,
+  resume,
+  scanFolder,
+  seek,
+  setVolume,
+  storeGet,
+  storeSet,
+  trackArtwork,
+} from './tauri';
+import {
+  FolderPlusIcon,
+  ListMusicIcon,
+  LogoIcon,
+  MusicNoteIcon,
+  PauseIcon,
+  PlayIcon,
+  RepeatIcon,
+  RepeatOneIcon,
+  SearchIcon,
+  ShuffleIcon,
+  SkipBackIcon,
+  SkipForwardIcon,
+  VolumeIcon,
+  VolumeMuteIcon,
+  XIcon,
+} from './icons';
+
+const COLLECTION = 'neutrino';
+const LIBRARY_KEY = 'library';
+
+interface SavedState {
+  version: number;
+  folders: string[];
+  mode: PlaybackMode;
+  volume: number;
+  theme: 'dark' | 'light';
+}
+
+function sortTracks(list: Track[]): Track[] {
+  return [...list].sort((a, b) => {
+    const ak = (a.artist ?? '').toLowerCase();
+    const bk = (b.artist ?? '').toLowerCase();
+    if (ak !== bk) return ak.localeCompare(bk);
+    const at = a.title.toLowerCase();
+    const bt = b.title.toLowerCase();
+    if (at !== bt) return at.localeCompare(bt);
+    return a.path.localeCompare(b.path);
+  });
+}
+
+function mergeTracks(existing: Track[], incoming: Track[]): Track[] {
+  const map = new Map<string, Track>();
+  for (const t of existing) map.set(t.path, t);
+  for (const t of incoming) map.set(t.path, t);
+  return sortTracks([...map.values()]);
+}
+
+const initialPlayer: PlayerState = {
+  path: null,
+  positionSecs: 0,
+  durationSecs: 0,
+  paused: false,
+  playing: false,
+  volume: 0.9,
+};
+
+export default function App() {
+  const [tracks, setTracks] = useState<Track[]>([]);
+  const [folders, setFolders] = useState<string[]>([]);
+  const [index, setIndex] = useState(-1);
+  const [mode, setMode] = useState<PlaybackMode>('normal');
+  const [player, setPlayer] = useState<PlayerState>(initialPlayer);
+  const [search, setSearch] = useState('');
+  const [artwork, setArtwork] = useState<string | null>(null);
+  const [scanning, setScanning] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [theme, setTheme] = useState<'dark' | 'light'>('dark');
+
+  // Mirrored into refs so the poll loop always reads fresh values.
+  const tracksRef = useRef(tracks);
+  const indexRef = useRef(index);
+  const modeRef = useRef(mode);
+  const loadedRef = useRef(false);
+  const lastVolumeRef = useRef(0.9);
+
+  useEffect(() => {
+    tracksRef.current = tracks;
+  }, [tracks]);
+  useEffect(() => {
+    indexRef.current = index;
+  }, [index]);
+  useEffect(() => {
+    modeRef.current = mode;
+  }, [mode]);
+
+  // Apply theme.
+  useEffect(() => {
+    document.documentElement.classList.toggle('dark', theme === 'dark');
+  }, [theme]);
+
+  const fetchArtwork = useCallback(async (path: string) => {
+    try {
+      const art = await trackArtwork(path);
+      setArtwork(art);
+    } catch {
+      setArtwork(null);
+    }
+  }, []);
+
+  const playIndex = useCallback(
+    async (i: number) => {
+      const list = tracksRef.current;
+      if (i < 0 || i >= list.length) return;
+      const track = list[i];
+      setIndex(i);
+      try {
+        await play(track.path);
+        setPlayer((p) => ({ ...p, path: track.path, paused: false, playing: true }));
+      } catch (e) {
+        setError(String(e));
+      }
+      void fetchArtwork(track.path);
+    },
+    [fetchArtwork],
+  );
+
+  const next = useCallback(() => {
+    const list = tracksRef.current;
+    if (list.length === 0) return;
+    const cur = indexRef.current;
+    const m = modeRef.current;
+
+    if (cur < 0) {
+      void playIndex(0);
+      return;
+    }
+    if (m === 'shuffle' && list.length > 1) {
+      let r = cur;
+      while (r === cur) r = Math.floor(Math.random() * list.length);
+      void playIndex(r);
+      return;
+    }
+    let n = cur + 1;
+    if (n >= list.length) {
+      if (m === 'repeat') n = 0;
+      else return; // end of queue
+    }
+    void playIndex(n);
+  }, [playIndex]);
+
+  const prev = useCallback(() => {
+    const list = tracksRef.current;
+    if (list.length === 0) return;
+    const cur = indexRef.current;
+    let n = cur <= 0 ? list.length - 1 : cur - 1;
+    void playIndex(n);
+  }, [playIndex]);
+
+  // Poll native playback state; auto-advance when a track ends.
+  useEffect(() => {
+    if (!isTauri) return;
+    const id = setInterval(async () => {
+      try {
+        const s = await getState();
+        setPlayer(s);
+        if (
+          s.durationSecs > 0 &&
+          s.positionSecs > 0 &&
+          s.positionSecs + 0.4 >= s.durationSecs &&
+          !s.paused
+        ) {
+          if (modeRef.current === 'repeat-one') {
+            void playIndex(indexRef.current);
+          } else {
+            next();
+          }
+        }
+      } catch {
+        /* ignore transient errors */
+      }
+    }, 500);
+    return () => clearInterval(id);
+  }, [next, playIndex]);
+
+  // Load persisted library, then rescan folders into `tracks`.
+  useEffect(() => {
+    if (!isTauri) return;
+    (async () => {
+      try {
+        const raw = await storeGet(COLLECTION, LIBRARY_KEY);
+        if (raw) {
+          const saved = JSON.parse(raw) as Partial<SavedState>;
+          setFolders(saved.folders ?? []);
+          setMode(saved.mode ?? 'normal');
+          setTheme(saved.theme ?? 'dark');
+          const vol = typeof saved.volume === 'number' ? saved.volume : 0.9;
+          setPlayer((p) => ({ ...p, volume: vol }));
+          lastVolumeRef.current = vol > 0 ? vol : 0.9;
+          await setVolume(vol);
+        }
+      } catch {
+        /* first run */
+      } finally {
+        loadedRef.current = true;
+      }
+    })();
+  }, []);
+
+  useEffect(() => {
+    if (!isTauri || folders.length === 0) return;
+    let cancelled = false;
+    (async () => {
+      setScanning(true);
+      let merged: Track[] = [];
+      for (const folder of folders) {
+        try {
+          merged = mergeTracks(merged, await scanFolder(folder));
+        } catch (e) {
+          setError(String(e));
+        }
+      }
+      if (!cancelled) setTracks(merged);
+      setScanning(false);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [folders]);
+
+  // Persist library settings.
+  useEffect(() => {
+    if (!isTauri || !loadedRef.current) return;
+    const body: SavedState = { version: 1, folders, mode, volume: player.volume, theme };
+    void storeSet(COLLECTION, LIBRARY_KEY, JSON.stringify(body)).catch(() => {});
+  }, [folders, mode, player.volume, theme]);
+
+  const addFolder = async () => {
+    if (!isTauri) return;
+    try {
+      const selected = await open({ directory: true, multiple: false, title: 'Add a music folder' });
+      if (typeof selected === 'string' && selected) {
+        setFolders((prev) => (prev.includes(selected) ? prev : [...prev, selected]));
+      }
+    } catch (e) {
+      setError(String(e));
+    }
+  };
+
+  const removeFolder = (folder: string) => {
+    setFolders((prev) => prev.filter((f) => f !== folder));
+  };
+
+  const playTrack = (track: Track) => {
+    const i = tracksRef.current.findIndex((t) => t.path === track.path);
+    if (i >= 0) void playIndex(i);
+  };
+
+  const togglePlay = async () => {
+    if (player.playing) {
+      setPlayer((p) => ({ ...p, paused: true, playing: false }));
+      await pause().catch(() => {});
+    } else if (index >= 0 && player.paused) {
+      setPlayer((p) => ({ ...p, paused: false, playing: true }));
+      await resume().catch(() => {});
+    } else if (tracks.length) {
+      await playIndex(0);
+    }
+  };
+
+  const onSeek = (secs: number) => {
+    setPlayer((p) => ({ ...p, positionSecs: secs }));
+    void seek(secs).catch(() => {});
+  };
+
+  const onVolume = async (vol: number) => {
+    setPlayer((p) => ({ ...p, volume: vol }));
+    lastVolumeRef.current = vol > 0 ? vol : lastVolumeRef.current;
+    await setVolume(vol).catch(() => {});
+  };
+
+  const toggleMute = async () => {
+    const target = player.volume > 0 ? 0 : lastVolumeRef.current || 0.9;
+    setPlayer((p) => ({ ...p, volume: target }));
+    await setVolume(target).catch(() => {});
+  };
+
+  const cycleMode = () => {
+    const order: PlaybackMode[] = ['normal', 'shuffle', 'repeat', 'repeat-one'];
+    setMode(order[(order.indexOf(mode) + 1) % order.length]);
+  };
+
+  const visible = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    if (!q) return tracks;
+    return tracks.filter((t) =>
+      [t.title, t.artist, t.album, t.fileName].some((s) => (s ?? '').toLowerCase().includes(q)),
+    );
+  }, [tracks, search]);
+
+  const currentTrack = index >= 0 ? tracks[index] : null;
+  const isPlaying = player.playing && index >= 0;
+
+  const modeIcon = (() => {
+    if (mode === 'shuffle') return <ShuffleIcon size={16} />;
+    if (mode === 'repeat') return <RepeatIcon size={16} />;
+    if (mode === 'repeat-one') return <RepeatOneIcon size={16} />;
+    return <ShuffleIcon size={16} className="opacity-35" />;
+  })();
+
+  const modeLabel: Record<PlaybackMode, string> = {
+    normal: 'Off',
+    shuffle: 'Shuffle on',
+    repeat: 'Repeat all',
+    'repeat-one': 'Repeat one',
+  };
+
+  return (
+    <div className="flex h-screen flex-col bg-background text-foreground">
+      {/* Header */}
+      <header className="flex h-14 shrink-0 items-center gap-3 border-b px-4">
+        <div className="flex items-center gap-2">
+          <LogoIcon size={22} className="text-primary" />
+          <span className="text-sm font-semibold tracking-tight">Neutrino</span>
+        </div>
+
+        <div className="relative ml-auto w-full max-w-sm">
+          <SearchIcon
+            size={16}
+            className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground"
+          />
+          <input
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Search your library…"
+            className="h-8 w-full rounded-md border border-input bg-card pl-8 pr-3 text-sm outline-none placeholder:text-muted-foreground focus:border-ring"
+          />
+        </div>
+
+        <Button variant="outline" size="sm" onClick={addFolder}>
+          <FolderPlusIcon size={15} />
+          <span className="hidden sm:inline">Add folder</span>
+        </Button>
+        <Button
+          variant="ghost"
+          size="sm"
+          onClick={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
+        >
+          {theme === 'dark' ? 'Light' : 'Dark'}
+        </Button>
+      </header>
+
+      {/* Body */}
+      <div className="flex min-h-0 flex-1">
+        {/* Library sidebar */}
+        <aside className="hidden w-60 shrink-0 flex-col border-r md:flex">
+          <div className="flex items-center justify-between px-4 py-3">
+            <div className="caption">Library</div>
+            {scanning && <div className="caption text-primary">Scanning…</div>}
+          </div>
+          <div className="flex flex-col gap-1 px-3 pb-3">
+            {folders.map((f) => (
+              <div
+                key={f}
+                className="group flex items-center gap-2 rounded-md px-2 py-1 text-xs text-muted-foreground hover:bg-secondary"
+                title={f}
+              >
+                <span className="truncate">{f.split(/[\\/]/).pop() || f}</span>
+                <button
+                  onClick={() => removeFolder(f)}
+                  className="ml-auto opacity-0 transition-opacity group-hover:opacity-100"
+                  aria-label={`Remove ${f}`}
+                  title="Remove folder"
+                >
+                  <XIcon size={13} />
+                </button>
+              </div>
+            ))}
+            {folders.length === 0 && (
+              <div className="px-2 py-1 text-xs text-muted-foreground">No folders yet.</div>
+            )}
+          </div>
+          <div className="mt-auto border-t px-4 py-3">
+            <div className="caption">{tracks.length} tracks</div>
+          </div>
+        </aside>
+
+        {/* Track list */}
+        <main className="flex min-w-0 flex-1 flex-col">
+          <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+            <div className="overflow-y-auto">
+              {visible.length === 0 ? (
+                <Empty
+                  className="h-[60vh]"
+                  icon={<MusicNoteIcon size={40} />}
+                  title={tracks.length === 0 ? 'Your library is empty' : 'No matches'}
+                  description={
+                    tracks.length === 0
+                      ? 'Add a folder of music to get started. Everything stays on this device.'
+                      : 'Try a different search.'
+                  }
+                  action={
+                    tracks.length === 0 ? (
+                      <Button onClick={addFolder}>
+                        <FolderPlusIcon size={15} />
+                        Add a music folder
+                      </Button>
+                    ) : undefined
+                  }
+                />
+              ) : (
+                visible.map((track) => {
+                  const active = track.path === currentTrack?.path;
+                  return (
+                    <button
+                      key={track.path}
+                      onClick={() => playTrack(track)}
+                      className={cn(
+                        'flex w-full items-center gap-3 border-b border-border/60 px-4 py-2 text-left transition-colors hover:bg-secondary',
+                        active && 'bg-secondary',
+                      )}
+                    >
+                      <span
+                        className={cn(
+                          'w-8 shrink-0 text-right text-xs tabular text-muted-foreground',
+                          active && 'text-primary',
+                        )}
+                      >
+                        {track.trackNumber ?? ''}
+                      </span>
+                      <span className="min-w-0 flex-1">
+                        <span className={cn('block truncate text-sm', active && 'text-primary')}>
+                          {track.title}
+                        </span>
+                        <span className="block truncate text-xs text-muted-foreground">
+                          {track.artist ?? 'Unknown artist'}
+                        </span>
+                      </span>
+                      <span className="hidden w-40 truncate text-xs text-muted-foreground sm:block">
+                        {track.album ?? ''}
+                      </span>
+                      <span className="w-12 shrink-0 text-right text-xs tabular text-muted-foreground">
+                        {formatTime(track.durationSecs)}
+                      </span>
+                    </button>
+                  );
+                })
+              )}
+            </div>
+          </div>
+        </main>
+
+        {/* Now playing */}
+        <aside className="hidden w-72 shrink-0 flex-col items-center justify-center border-l p-6 lg:flex">
+          {currentTrack ? (
+            <>
+              <Artwork artwork={artwork} track={currentTrack} />
+              <div className="mt-5 w-full text-center">
+                <div className="truncate text-base font-medium">{currentTrack.title}</div>
+                <div className="mt-0.5 truncate text-sm text-muted-foreground">
+                  {currentTrack.artist ?? 'Unknown artist'}
+                </div>
+                {currentTrack.album && (
+                  <div className="mt-0.5 truncate text-xs text-muted-foreground">
+                    {currentTrack.album}
+                  </div>
+                )}
+              </div>
+            </>
+          ) : (
+            <Empty
+              icon={<ListMusicIcon size={32} />}
+              title="Nothing playing"
+              description="Pick a track to start listening."
+            />
+          )}
+        </aside>
+      </div>
+
+      {/* Transport */}
+      <footer className="flex h-24 shrink-0 flex-col gap-2 border-t px-6 pb-3 pt-2">
+        <div className="flex items-center gap-2">
+          <span className="w-12 text-right text-xs tabular text-muted-foreground">
+            {formatTime(player.positionSecs)}
+          </span>
+          <Slider
+            className="flex-1"
+            min={0}
+            max={Math.max(currentTrack?.durationSecs ?? 0, 1)}
+            step={0.1}
+            value={Math.min(player.positionSecs, currentTrack?.durationSecs ?? 0)}
+            onValueChange={onSeek}
+            disabled={!currentTrack}
+            aria-label="Seek"
+          />
+          <span className="w-12 text-xs tabular text-muted-foreground">
+            {formatTime(currentTrack?.durationSecs ?? 0)}
+          </span>
+        </div>
+
+        <div className="flex items-center justify-between">
+          {/* mode + volume */}
+          <div className="flex w-40 items-center gap-2">
+            <Button
+              variant={mode !== 'normal' ? 'secondary' : 'ghost'}
+              size="icon"
+              onClick={cycleMode}
+              title={modeLabel[mode]}
+              aria-label={modeLabel[mode]}
+            >
+              {modeIcon}
+            </Button>
+          </div>
+
+          {/* transport */}
+          <div className="flex flex-1 items-center justify-center gap-1">
+            <Button variant="ghost" size="icon" onClick={prev} title="Previous" aria-label="Previous">
+              <SkipBackIcon size={20} />
+            </Button>
+            <Button
+              variant="default"
+              size="icon"
+              onClick={togglePlay}
+              className="h-11 w-11 rounded-full"
+              title={isPlaying ? 'Pause' : 'Play'}
+              aria-label={isPlaying ? 'Pause' : 'Play'}
+            >
+              {isPlaying ? <PauseIcon size={22} /> : <PlayIcon size={22} />}
+            </Button>
+            <Button variant="ghost" size="icon" onClick={next} title="Next" aria-label="Next">
+              <SkipForwardIcon size={20} />
+            </Button>
+          </div>
+
+          {/* volume */}
+          <div className="flex w-40 items-center justify-end gap-2">
+            <button
+              onClick={toggleMute}
+              className="text-muted-foreground hover:text-foreground"
+              title="Mute"
+              aria-label="Mute"
+            >
+              {player.volume > 0 ? <VolumeIcon size={17} /> : <VolumeMuteIcon size={17} />}
+            </button>
+            <Slider
+              className="!w-24"
+              min={0}
+              max={1}
+              step={0.01}
+              value={player.volume}
+              onValueChange={onVolume}
+              aria-label="Volume"
+            />
+          </div>
+        </div>
+      </footer>
+
+      {error && (
+        <div className="fixed bottom-24 left-1/2 -translate-x-1/2 rounded-md border border-destructive bg-card px-4 py-2 text-xs text-destructive-foreground shadow-lg">
+          {error}
+          <button onClick={() => setError(null)} className="ml-3" aria-label="Dismiss error">
+            <XIcon size={12} />
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function Artwork({ artwork, track }: { artwork: string | null; track: Track }) {
+  if (artwork) {
+    // eslint-disable-next-line jsx-a11y/alt-text
+    return (
+      <img
+        src={artwork}
+        alt={track.title}
+        className="aspect-square w-full rounded-md border object-cover shadow-md"
+      />
+    );
+  }
+  return (
+    <div className="flex aspect-square w-full items-center justify-center rounded-md border bg-secondary">
+      <MusicNoteIcon size={64} className="text-muted-foreground" />
+    </div>
+  );
+}

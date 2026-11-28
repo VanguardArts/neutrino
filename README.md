@@ -1,0 +1,117 @@
+<p align="center">
+  <img src="src-tauri/icons/icon.png" width="128" alt="Neutrino logo" />
+</p>
+
+<h1 align="center">Neutrino</h1>
+<p align="center"><em>A beautiful, local-first music player.</em></p>
+
+<p align="center">
+  <a href="https://github.com/VanguardArts/neutrino/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0--or--later-blue.svg" alt="License: GPL-3.0-or-later"></a>
+</p>
+
+---
+
+**Neutrino** is a free and open-source desktop music player in the spirit of
+Winamp — simple, fast, and beautiful — but modern, cross-platform, and
+**local-first**. Your music never leaves your device: there is no account, no
+server, no telemetry, and no network requests beyond opening your own files.
+
+Built by [Vanguard Arts Software](https://github.com/VanguardArts).
+
+---
+
+## ✨ Features
+
+- **Plays the formats you already have** — MP3, FLAC, OGG/Vorbis, AAC/M4A, WAV,
+  and more, decoded in pure Rust (via [Symphonia](https://github.com/pdeljanov/Symphonia)).
+- **Folder-based library** — add one or more folders and Neutrino scans them
+  recursively for audio, reads tags and embedded cover art, and keeps the
+  library in a local SQLite store.
+- **Full transport** — play/pause, next/previous, seek, volume, shuffle,
+  repeat-all, and repeat-one.
+- **Search** — instant filtering across title, artist, album, and filename.
+- **Beautiful and quiet** — a graphite theme with a single violet accent, dark
+  and light modes, 1px hairlines, and keyboard-accessible controls.
+- **Cross-platform** — native installers for Windows, macOS (Intel + Apple
+  Silicon), and Linux.
+
+## 🖥️ Screenshots
+
+*Coming soon.*
+
+## 📦 Install
+
+Prebuilt installers for **Windows, macOS, and Linux** are published on the
+[**Releases**](https://github.com/VanguardArts/neutrino/releases) page.
+
+### 🪟 Windows
+Download the **`.msi`** (or **`-setup.exe`**), run it, and allow the unsigned-app
+prompt if one appears.
+
+### 🍎 macOS
+Download the **`.dmg`** for your chip (Apple Silicon or Intel) and drag Neutrino
+into Applications. Right-click → **Open** if Gatekeeper warns.
+
+### 🐧 Linux
+- **AppImage** — works on any modern distro: `chmod +x neutrino_*_amd64.AppImage && ./neutrino_*_amd64.AppImage`
+- **Debian / Ubuntu / Mint** (`.deb`): `sudo apt install ./neutrino_*_amd64.deb`
+- **Fedora / RHEL / openSUSE** (`.rpm`): `sudo dnf install ./neutrino-*.x86_64.rpm`
+
+## 🛠️ Building from source
+
+### Prerequisites
+- [Rust](https://rustup.rs) (1.80+)
+- [Node.js](https://nodejs.org) 20+ and npm
+- Linux only: the Tauri + audio system libraries —
+
+  ```bash
+  sudo apt install libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev \
+                   librsvg2-dev patchelf pkg-config libasound2-dev libudev-dev
+  ```
+
+### Run in development
+```bash
+npm install
+npm run tauri:dev
+```
+
+### Build release installers
+```bash
+npm run tauri:build
+```
+
+Artifacts land in `src-tauri/target/release/bundle/`.
+
+## 🏗️ Architecture
+
+| Layer | Technology | Responsibility |
+| ----- | ---------- | -------------- |
+| UI | React 19 + TypeScript + Vite + Tailwind CSS 4 | Presentation, queue, search, theming |
+| Shell | Tauri 2 | One window, native menu/dialog, OS integration |
+| Audio | `rodio` + `symphonia` | Decoding and playback (WASAPI/CoreAudio/ALSA) |
+| Metadata | `lofty` | Tags, duration, embedded cover art |
+| Storage | `rusqlite` (SQLite) | Local library persistence |
+
+The web UI talks to a small set of Rust commands (`scan_folder`, `play`,
+`seek`, `get_state`, `store_get`/`store_set`, …) over Tauri's IPC. All audio
+and file I/O happens natively; the frontend never touches the filesystem
+directly.
+
+## 🗺️ Roadmap
+
+- Gapless playback
+- Playlists
+- Tag editing
+- OS media-key integration (MPRIS / SMTC / Now Playing)
+- Equalizer and visualizer
+- More formats and replay-gain
+
+## 📜 License
+
+Neutrino is free and open-source software, licensed under the
+**GNU General Public License v3.0 or later** (`GPL-3.0-or-later`). See
+[`LICENSE`](LICENSE).
+
+Portions of its design system and desktop-shell patterns derive from Vanguard
+Core (© Vanguard Arts SRL) and are re-licensed by the copyright owner for use
+in this project — see [`NOTICE.md`](NOTICE.md).

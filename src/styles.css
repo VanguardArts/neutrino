@@ -1,0 +1,220 @@
+@import 'tailwindcss';
+
+@custom-variant dark (&:is(.dark *));
+
+/*
+ * Neutrino theme — "machined graphite", one cool-violet accent.
+ * A graphite base, 1px hairlines, a single accent reserved for meaning
+ * (active track, focus, primary action, progress). Everything else stays
+ * quiet. No gradients, no noise.
+ */
+:root {
+  --font-sans: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue',
+    Arial, sans-serif;
+  --font-mono: ui-monospace, 'SF Mono', SFMono-Regular, Menlo, Consolas, monospace;
+
+  --background: oklch(0.972 0.003 250);
+  --foreground: oklch(0.21 0.008 258);
+  --card: oklch(0.988 0.002 250);
+  --card-foreground: var(--foreground);
+  --popover: oklch(0.99 0.002 250);
+  --popover-foreground: var(--foreground);
+
+  --primary: var(--brand-primary, oklch(0.52 0.15 284));
+  --primary-foreground: var(--brand-primary-foreground, oklch(0.985 0.002 250));
+  --secondary: oklch(0.935 0.004 255);
+  --secondary-foreground: var(--foreground);
+  --muted: oklch(0.945 0.004 255);
+  --muted-foreground: oklch(0.47 0.01 258);
+  --accent: oklch(0.93 0.005 255);
+  --accent-foreground: var(--foreground);
+  --destructive: oklch(0.5 0.19 22);
+  --destructive-foreground: oklch(0.985 0.002 250);
+
+  --border: oklch(0.885 0.004 255);
+  --border-strong: oklch(0.8 0.006 255);
+  --input: oklch(0.8 0.006 255);
+  --ring: var(--primary);
+
+  --elevate-1: oklch(0.2 0.01 258 / 0.045);
+  --elevate-2: oklch(0.2 0.01 258 / 0.09);
+
+  --radius: 0.5rem;
+  color-scheme: light;
+}
+
+.dark {
+  --background: oklch(0.185 0.004 260);
+  --foreground: oklch(0.945 0.003 250);
+  --card: oklch(0.21 0.005 260);
+  --card-foreground: var(--foreground);
+  --popover: oklch(0.225 0.005 260);
+  --popover-foreground: var(--foreground);
+
+  --primary: var(--brand-primary, oklch(0.72 0.13 284));
+  --primary-foreground: var(--brand-primary-foreground, oklch(0.18 0.006 258));
+  --secondary: oklch(0.255 0.005 260);
+  --secondary-foreground: var(--foreground);
+  --muted: oklch(0.24 0.005 260);
+  --muted-foreground: oklch(0.72 0.008 255);
+  --accent: oklch(0.27 0.006 260);
+  --accent-foreground: var(--foreground);
+  --destructive: oklch(0.66 0.17 22);
+  --destructive-foreground: oklch(0.17 0.006 258);
+
+  --border: oklch(0.295 0.005 260);
+  --border-strong: oklch(0.38 0.006 260);
+  --input: oklch(0.38 0.006 260);
+
+  --elevate-1: oklch(1 0 0 / 0.04);
+  --elevate-2: oklch(1 0 0 / 0.08);
+  color-scheme: dark;
+}
+
+@theme inline {
+  --font-sans: var(--font-sans);
+  --font-mono: var(--font-mono);
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-border: var(--border);
+  --color-border-strong: var(--border-strong);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+}
+
+@layer base {
+  * {
+    border-color: var(--border);
+  }
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+  html {
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+  body {
+    margin: 0;
+    background-color: var(--background);
+    color: var(--foreground);
+    overflow: hidden;
+    user-select: none;
+  }
+  code,
+  kbd,
+  samp,
+  pre,
+  .tabular {
+    font-family: var(--font-mono);
+  }
+  ::selection {
+    background-color: color-mix(in oklch, var(--primary) 24%, transparent);
+  }
+  :focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+  }
+}
+
+/* Small uppercase mono label for instrument-style captions. */
+.caption {
+  font-family: var(--font-mono);
+  font-size: 0.6875rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted-foreground);
+}
+
+/* Hover/press feedback without shifting layout. */
+.hover-elevate:hover:not(:disabled):not([aria-disabled='true']) {
+  box-shadow: inset 0 0 0 999px var(--elevate-1);
+}
+.active-elevate:active:not(:disabled):not([aria-disabled='true']) {
+  box-shadow: inset 0 0 0 999px var(--elevate-2);
+}
+
+/* Thin scrollbars, quiet and consistent with the theme. */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-strong) transparent;
+}
+*::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+*::-webkit-scrollbar-thumb {
+  background: var(--border-strong);
+  border-radius: 999px;
+  border: 2px solid transparent;
+  background-clip: padding-box;
+}
+*::-webkit-scrollbar-thumb:hover {
+  background: var(--muted-foreground);
+  border: 2px solid transparent;
+  background-clip: padding-box;
+}
+
+/* Range slider (seek + volume). The filled portion tracks a --fill percentage. */
+input[type='range'].n-range {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  height: 4px;
+  border-radius: 999px;
+  background: linear-gradient(
+    to right,
+    var(--primary) 0%,
+    var(--primary) var(--fill, 0%),
+    var(--border-strong) var(--fill, 0%),
+    var(--border-strong) 100%
+  );
+  outline: none;
+  cursor: pointer;
+}
+input[type='range'].n-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--foreground);
+  border: 2px solid var(--primary);
+  transition: transform 80ms ease;
+}
+input[type='range'].n-range::-webkit-slider-thumb:hover {
+  transform: scale(1.25);
+}
+input[type='range'].n-range::-moz-range-thumb {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--foreground);
+  border: 2px solid var(--primary);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

@@ -1,0 +1,49 @@
+import { invoke } from '@tauri-apps/api/core';
+import type { PlayerState, Track } from './types';
+
+/** True when running inside the Tauri shell (vs. plain `vite dev` in a browser). */
+export const isTauri = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
+
+export async function scanFolder(dir: string): Promise<Track[]> {
+  return invoke<Track[]>('scan_folder', { dir });
+}
+
+export async function trackArtwork(path: string): Promise<string | null> {
+  return invoke<string | null>('track_artwork', { path });
+}
+
+export async function play(path: string): Promise<void> {
+  return invoke<void>('play', { path });
+}
+
+export async function pause(): Promise<void> {
+  return invoke<void>('pause');
+}
+
+export async function resume(): Promise<void> {
+  return invoke<void>('resume');
+}
+
+export async function stop(): Promise<void> {
+  return invoke<void>('stop');
+}
+
+export async function seek(secs: number): Promise<void> {
+  return invoke<void>('seek', { secs });
+}
+
+export async function setVolume(volume: number): Promise<void> {
+  return invoke<void>('set_volume', { volume });
+}
+
+export async function getState(): Promise<PlayerState> {
+  return invoke<PlayerState>('get_state');
+}
+
+export async function storeGet(collection: string, key: string): Promise<string | null> {
+  return invoke<string | null>('store_get', { collection, key });
+}
+
+export async function storeSet(collection: string, key: string, value: string): Promise<void> {
+  return invoke<void>('store_set', { collection, key, value });
+}

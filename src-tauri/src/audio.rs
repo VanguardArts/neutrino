@@ -1,0 +1,105 @@
+//! The audio playback engine.
+//!
+//! Playback goes through `rodio`, which decodes with `symphonia` and outputs
+//! via `cpal` — WASAPI on Windows, CoreAudio on macOS, and ALSA (through
+//! PipeWire/PulseAudio) on Linux. No external binaries are spawned.
+
+use std::fs::File;
+use std::io::BufReader;
+use std::path::PathBuf;
+use std::time::Duration;
+
+use rodio::{Decoder, OutputStream, Sink, Source};
+
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlayerState {
+    pub path: Option<String>,
+    pub position_secs: f64,
+    pub duration_secs: f64,
+    pub paused: bool,
+    pub playing: bool,
+    pub volume: f32,
+}
+
+pub struct Player {
+    sink: Sink,
+    // `_stream` must stay alive for the audio device to keep producing sound.
+    _stream: OutputStream,
+    current_path: Option<PathBuf>,
+    current_duration: Option<Duration>,
+}
+
+impl Player {
+    pub fn new() -> Result<Self, String> {
+        let (stream, handle) =
+            OutputStream::try_default().map_err(|e| format!("open audio device: {e}"))?;
+        let sink = Sink::try_new(&handle).map_err(|e| format!("create audio sink: {e}"))?;
+        Ok(Self {
+            sink,
+            _stream: stream,
+            current_path: None,
+            current_duration: None,
+        })
+    }
+
+    pub fn play(&mut self, path: &str) -> Result<(), String> {
+        let file = File::open(path).map_err(|e| format!("open file: {e}"))?;
+        // `BufReader` + a seekable `File` lets the decoder seek backwards.
+        let source = Decoder::new(BufReader::new(file)).map_err(|e| format!("decode: {e}"))?;
+        let duration = source.total_duration();
+
+        self.sink.stop();
+        self.sink.append(source);
+        self.sink.play();
+
+        self.current_path = Some(PathBuf::from(path));
+        self.current_duration = duration;
+        Ok(())
+    }
+
+    pub fn pause(&self) {
+        self.sink.pause();
+    }
+
+    pub fn resume(&self) {
+        self.sink.play();
+    }
+
+    pub fn stop(&mut self) {
+        self.sink.stop();
+        self.current_path = None;
+        self.current_duration = None;
+    }
+
+    pub fn seek(&self, secs: f64) -> Result<(), String> {
+        let clamped = secs.max(0.0);
+        self.sink
+            .try_seek(Duration::from_secs_f64(clamped))
+            .map_err(|e| format!("seek: {e}"))
+    }
+
+    pub fn set_volume(&self, volume: f32) {
+        self.sink.set_volume(volume.clamp(0.0, 1.0));
+    }
+
+    pub fn state(&self) -> PlayerState {
+        let duration_secs = self.current_duration.map(|d| d.as_secs_f64()).unwrap_or(0.0);
+        let position_secs = if self.current_path.is_some() {
+            self.sink.get_pos().as_secs_f64()
+        } else {
+            0.0
+        };
+        PlayerState {
+            path: self
+                .current_path
+                .as_ref()
+                .map(|p| p.to_string_lossy().into_owned()),
+            position_secs,
+            duration_secs,
+            paused: self.sink.is_paused(),
+            playing: self.current_path.is_some() && !self.sink.is_paused() && !self.sink.empty(),
+            volume: self.sink.volume(),
+        }
+    }
+}
