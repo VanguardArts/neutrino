@@ -1,5 +1,5 @@
 import { invoke } from '@tauri-apps/api/core';
-import type { PlayerState, Track } from './types';
+import type { PlayerState, SpectrumFrame, Track } from './types';
 
 /** True when running inside the Tauri shell (vs. plain `vite dev` in a browser). */
 export const isTauri = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
@@ -46,6 +46,10 @@ export async function setVolume(volume: number): Promise<void> {
 
 export async function getState(): Promise<PlayerState> {
   return invoke<PlayerState>('get_state');
+}
+
+export async function getSpectrum(): Promise<SpectrumFrame> {
+  return invoke<SpectrumFrame>('get_spectrum');
 }
 
 export async function storeGet(collection: string, key: string): Promise<string | null> {

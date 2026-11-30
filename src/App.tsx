@@ -9,6 +9,7 @@ import { Empty } from './ui/empty';
 import { cn } from './lib/utils';
 import { formatTime } from './lib/format';
 import type { PlayerState, PlaybackMode, Track } from './types';
+import { Visualizer, type VisualizerStyle } from './Visualizer';
 import {
   getState,
   isTauri,
@@ -64,6 +65,17 @@ const ACCENT_LIST: Accent[] = ['violet', 'blue', 'cyan', 'emerald', 'rose'];
 
 // Ready-to-use seek steps (seconds) shown as quick-pick chips.
 const SEEK_PRESET_SECS = [1, 2, 3, 4, 5, 10, 15, 30];
+
+type FrameView = 'artwork' | 'visualizer';
+const FRAME_VIEWS: { id: FrameView; label: string }[] = [
+  { id: 'artwork', label: 'Artwork' },
+  { id: 'visualizer', label: 'Visualizer' },
+];
+const VISUALIZER_STYLES: { id: VisualizerStyle; label: string }[] = [
+  { id: 'halo', label: 'Halo' },
+  { id: 'oscilloscope', label: 'Oscilloscope' },
+  { id: 'spectrum', label: 'Spectrum' },
+];
 
 interface SavedState {
   version: number;
@@ -136,6 +148,8 @@ export default function App() {
   const [seekStepSecs, setSeekStepSecs] = useState(5);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [appVersion, setAppVersion] = useState('');
+  const [frameView, setFrameView] = useState<FrameView>('artwork');
+  const [visualizerStyle, setVisualizerStyle] = useState<VisualizerStyle>('halo');
 
   // Mirrored into refs so the poll loop always reads fresh values.
   const tracksRef = useRef(tracks);
@@ -847,7 +861,67 @@ export default function App() {
         <aside className="hidden w-72 shrink-0 flex-col items-center justify-center border-l p-6 lg:flex">
           {currentTrack ? (
             <>
-              <Artwork artwork={artwork} track={currentTrack} />
+              <div className="w-full">
+                <div className="mb-3 grid grid-cols-2 rounded-md bg-secondary p-0.5">
+                  {FRAME_VIEWS.map((v) => (
+                    <button
+                      key={v.id}
+                      onClick={() => setFrameView(v.id)}
+                      className={cn(
+                        'rounded px-1 py-1 text-xs capitalize transition-colors',
+                        frameView === v.id
+                          ? 'bg-primary text-primary-foreground'
+                          : 'text-muted-foreground hover:text-foreground',
+                      )}
+                    >
+                      {v.label}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="relative aspect-square w-full overflow-hidden rounded-md border bg-card">
+                  {frameView === 'artwork' ? (
+                    artwork ? (
+                      <img
+                        src={artwork}
+                        alt={currentTrack.title}
+                        className="h-full w-full object-cover"
+                      />
+                    ) : (
+                      <div className="flex h-full w-full items-center justify-center bg-secondary">
+                        <MusicNoteIcon size={64} className="text-muted-foreground" />
+                      </div>
+                    )
+                  ) : (
+                    <>
+                      <Visualizer
+                        style={visualizerStyle}
+                        live={isPlaying}
+                        artwork={artwork}
+                      />
+                      <div className="pointer-events-none absolute inset-x-0 top-0 flex justify-center p-2">
+                        <div className="pointer-events-auto flex overflow-hidden rounded-md border bg-background/70 backdrop-blur-sm">
+                          {VISUALIZER_STYLES.map((s) => (
+                            <button
+                              key={s.id}
+                              onClick={() => setVisualizerStyle(s.id)}
+                              className={cn(
+                                'px-2 py-1 text-[0.6rem] uppercase tracking-wide transition-colors',
+                                visualizerStyle === s.id
+                                  ? 'bg-primary/20 text-primary'
+                                  : 'text-muted-foreground hover:text-foreground',
+                              )}
+                            >
+                              {s.label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    </>
+                  )}
+                </div>
+              </div>
+
               <div className="mt-5 w-full text-center">
                 <div className="truncate text-base font-medium">{currentTrack.title}</div>
                 <div className="mt-0.5 truncate text-sm text-muted-foreground">
@@ -956,24 +1030,6 @@ export default function App() {
           </button>
         </div>
       )}
-    </div>
-  );
-}
-
-function Artwork({ artwork, track }: { artwork: string | null; track: Track }) {
-  if (artwork) {
-    // eslint-disable-next-line jsx-a11y/alt-text
-    return (
-      <img
-        src={artwork}
-        alt={track.title}
-        className="aspect-square w-full rounded-md border object-cover shadow-md"
-      />
-    );
-  }
-  return (
-    <div className="flex aspect-square w-full items-center justify-center rounded-md border bg-secondary">
-      <MusicNoteIcon size={64} className="text-muted-foreground" />
     </div>
   );
 }

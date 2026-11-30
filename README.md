@@ -32,6 +32,9 @@ Built by [Vanguard Arts Software](https://github.com/VanguardArts).
 - **Search** — instant filtering across title, artist, album, and filename.
 - **Beautiful and quiet** — a graphite theme with a single violet accent, dark
   and light modes, 1px hairlines, and keyboard-accessible controls.
+- **Live visualizer** — three styles (Halo, Oscilloscope, Spectrum) driven by a
+  native FFT spectrum pipeline, with the cover art centred in the Halo, and a
+  style-selection tab system.
 - **Cross-platform** — native installers for Windows, macOS (Intel + Apple
   Silicon), and Linux.
 
@@ -103,7 +106,7 @@ directly.
 - Playlists
 - Tag editing
 - OS media-key integration (MPRIS / SMTC / Now Playing)
-- Equalizer and visualizer
+- Equalizer (real-time DSP)
 - More formats and replay-gain
 
 ## 📜 License
