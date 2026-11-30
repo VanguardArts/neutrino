@@ -8,6 +8,7 @@
 mod audio;
 mod commands;
 mod decoder;
+mod eq;
 mod metadata;
 mod playlist;
 mod spectrum;
@@ -53,6 +54,8 @@ fn with_commands<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builde
         commands::set_volume,
         commands::get_state,
         commands::get_spectrum,
+        commands::set_eq,
+        commands::get_eq,
         commands::store_get,
         commands::store_set,
         commands::store_keys,

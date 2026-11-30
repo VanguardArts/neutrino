@@ -43,6 +43,7 @@ pub struct Player {
     current_path: Option<PathBuf>,
     current_duration: Option<Duration>,
     analyzer: crate::spectrum::Analyzer,
+    eq: crate::eq::EqState,
 }
 
 impl Player {
@@ -56,6 +57,7 @@ impl Player {
             current_path: None,
             current_duration: None,
             analyzer: crate::spectrum::Analyzer::new(),
+            eq: crate::eq::EqState::new(),
         })
     }
 
@@ -70,9 +72,10 @@ impl Player {
         // Reset the visualizer and re-wrap the decoder so its samples feed it.
         self.analyzer.reset(sample_rate);
         let tapped = crate::spectrum::TapSource::new(source, self.analyzer.clone());
+        let eq = crate::eq::EqualizerSource::new(tapped, self.eq.gains_arc(), self.eq.enabled_arc());
 
         self.sink.stop();
-        self.sink.append(tapped);
+        self.sink.append(eq);
         self.sink.play();
 
         self.current_path = Some(PathBuf::from(path));
@@ -104,6 +107,14 @@ impl Player {
 
     pub fn set_volume(&self, volume: f32) {
         self.sink.set_volume(volume.clamp(0.0, 1.0));
+    }
+
+    pub fn set_eq(&self, gains: [f32; crate::eq::EQ_BANDS], enabled: bool) {
+        self.eq.set(gains, enabled);
+    }
+
+    pub fn eq(&self) -> (Vec<f32>, bool) {
+        (self.eq.gains().to_vec(), self.eq.enabled())
     }
 
     pub fn spectrum(&self) -> crate::spectrum::SpectrumFrame {

@@ -11,6 +11,7 @@ import { formatTime } from './lib/format';
 import type { PlayerState, PlaybackMode, Playlist, PlaylistInfo, Track } from './types';
 import { Visualizer, type VisualizerStyle } from './Visualizer';
 import { MetadataEditor } from './MetadataEditor';
+import { Equalizer } from './Equalizer';
 import {
   createPlaylist,
   deletePlaylist,
@@ -24,6 +25,7 @@ import {
   resume,
   scanFolder,
   seek,
+  setEq,
   setPlaylistTracks,
   setVolume,
   stop,
@@ -34,6 +36,7 @@ import {
 } from './tauri';
 import {
   FolderPlusIcon,
+  EqualizerIcon,
   ListMusicIcon,
   LogoIcon,
   MusicNoteIcon,
@@ -93,6 +96,8 @@ interface SavedState {
   theme: Theme;
   accent: Accent;
   seekStepSecs: number;
+  eqGains: number[];
+  eqEnabled: boolean;
 }
 
 function sortTracks(list: Track[]): Track[] {
@@ -164,6 +169,9 @@ export default function App() {
   const [activePlaylist, setActivePlaylist] = useState<Playlist | null>(null);
   const [creatingPlaylist, setCreatingPlaylist] = useState(false);
   const [newPlaylistName, setNewPlaylistName] = useState('');
+  const [eqGains, setEqGains] = useState<number[]>(() => Array(10).fill(0));
+  const [eqEnabled, setEqEnabled] = useState(false);
+  const [eqOpen, setEqOpen] = useState(false);
 
   // Mirrored into refs so the poll loop always reads fresh values.
   const tracksRef = useRef(tracks);
@@ -241,6 +249,14 @@ export default function App() {
       setError(String(e));
     }
   }, [editingTrack]);
+
+  // Push EQ changes to the backend and keep local state in sync (clamped).
+  const applyEq = useCallback((gains: number[], enabled: boolean) => {
+    const g = gains.map((v) => Math.max(-12, Math.min(12, v)));
+    setEqGains(g);
+    setEqEnabled(enabled);
+    if (isTauri) void setEq(g, enabled).catch(() => {});
+  }, []);
 
   const playIndex = useCallback(
     async (i: number) => {
@@ -414,6 +430,10 @@ export default function App() {
           setPlayer((p) => ({ ...p, volume: vol }));
           lastVolumeRef.current = vol > 0 ? vol : 0.9;
           await setVolume(vol);
+
+          if (Array.isArray(saved.eqGains) && saved.eqGains.length === 10) {
+            applyEq(saved.eqGains, saved.eqEnabled ?? false);
+          }
         }
       } catch {
         /* first run */
@@ -421,9 +441,7 @@ export default function App() {
         loadedRef.current = true;
       }
     })();
-  }, []);
-
-  // Read the app version for the settings "About" section.
+  }, [applyEq]);
   useEffect(() => {
     if (!isTauri) return;
     getVersion().then(setAppVersion).catch(() => {});
@@ -455,9 +473,9 @@ export default function App() {
   // Persist library settings.
   useEffect(() => {
     if (!isTauri || !loadedRef.current) return;
-    const body: SavedState = { version: 1, folders, mode, volume: player.volume, theme, accent, seekStepSecs };
+    const body: SavedState = { version: 1, folders, mode, volume: player.volume, theme, accent, seekStepSecs, eqGains, eqEnabled };
     void storeSet(COLLECTION, LIBRARY_KEY, JSON.stringify(body)).catch(() => {});
-  }, [folders, mode, player.volume, theme, accent, seekStepSecs]);
+  }, [folders, mode, player.volume, theme, accent, seekStepSecs, eqGains, eqEnabled]);
 
   const addFolder = async () => {
     if (!isTauri) return;
@@ -1215,6 +1233,15 @@ export default function App() {
             >
               {modeIcon}
             </Button>
+            <Button
+              variant={eqEnabled ? 'secondary' : 'ghost'}
+              size="icon"
+              onClick={() => setEqOpen(true)}
+              title="Equalizer"
+              aria-label="Equalizer"
+            >
+              <EqualizerIcon size={17} />
+            </Button>
           </div>
 
           {/* transport */}
@@ -1265,6 +1292,15 @@ export default function App() {
           track={editingTrack}
           onClose={() => setEditingTrack(null)}
           onSaved={handleTagsSaved}
+        />
+      )}
+
+      {eqOpen && (
+        <Equalizer
+          gains={eqGains}
+          enabled={eqEnabled}
+          onChange={applyEq}
+          onClose={() => setEqOpen(false)}
         />
       )}
 

@@ -1,6 +1,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import type {
   EditableTags,
+  EqSettings,
   Playlist,
   PlaylistInfo,
   PlayerState,
@@ -66,6 +67,14 @@ export async function getState(): Promise<PlayerState> {
 
 export async function getSpectrum(): Promise<SpectrumFrame> {
   return invoke<SpectrumFrame>('get_spectrum');
+}
+
+export async function setEq(gains: number[], enabled: boolean): Promise<void> {
+  return invoke<void>('set_eq', { gains, enabled });
+}
+
+export async function getEq(): Promise<EqSettings> {
+  return invoke<EqSettings>('get_eq');
 }
 
 export async function storeGet(collection: string, key: string): Promise<string | null> {

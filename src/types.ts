@@ -64,6 +64,11 @@ export interface Playlist {
   tracks: Track[];
 }
 
+export interface EqSettings {
+  gains: number[];
+  enabled: boolean;
+}
+
 export interface TrackMetadata {
   format: string;
   sampleRate: number | null;

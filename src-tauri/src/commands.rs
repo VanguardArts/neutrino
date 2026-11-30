@@ -12,6 +12,7 @@ use crate::metadata::{
     read_artwork, read_metadata, scan_folder as scan, write_metadata, EditableTags, Track,
     TrackMetadata,
 };
+use crate::eq::EqSettings;
 use crate::playlist::{Playlist, PlaylistInfo};
 use crate::spectrum::SpectrumFrame;
 use crate::store::StoreState;
@@ -99,6 +100,35 @@ pub fn get_spectrum(player: State<'_, Mutex<Player>>) -> Result<SpectrumFrame, S
         .lock()
         .map_err(|_| "player lock poisoned".to_string())?
         .spectrum())
+}
+
+#[tauri::command]
+pub fn set_eq(
+    player: State<'_, Mutex<Player>>,
+    gains: Vec<f32>,
+    enabled: bool,
+) -> Result<(), String> {
+    if gains.len() != crate::eq::EQ_BANDS {
+        return Err(format!("expected {} EQ bands", crate::eq::EQ_BANDS));
+    }
+    let mut arr = [0.0f32; crate::eq::EQ_BANDS];
+    for (i, g) in gains.iter().enumerate() {
+        arr[i] = g.clamp(-12.0, 12.0);
+    }
+    player
+        .lock()
+        .map_err(|_| "player lock poisoned".to_string())?
+        .set_eq(arr, enabled);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn get_eq(player: State<'_, Mutex<Player>>) -> Result<EqSettings, String> {
+    let (gains, enabled) = player
+        .lock()
+        .map_err(|_| "player lock poisoned".to_string())?
+        .eq();
+    Ok(EqSettings { gains, enabled })
 }
 
 #[tauri::command]

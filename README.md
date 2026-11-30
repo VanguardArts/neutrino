@@ -41,6 +41,8 @@ Built by [Vanguard Arts Software](https://github.com/VanguardArts).
   without re-encoding the audio.
 - **Playlists** — create, open, and delete named playlists; add tracks by
   selection, with their own playback queue.
+- **10-band equalizer** — real-time biquad DSP with presets, applied in the
+  native playback engine (no re-encode).
 - **Cross-platform** — native installers for Windows, macOS (Intel + Apple
   Silicon), and Linux.
 
@@ -110,7 +112,6 @@ directly.
 
 - Gapless playback
 - OS media-key integration (MPRIS / SMTC / Now Playing)
-- Equalizer (real-time DSP)
 - More formats and replay-gain
 
 ## 📜 License
