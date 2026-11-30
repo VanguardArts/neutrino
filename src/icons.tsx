@@ -189,6 +189,16 @@ export function LogoIcon(props: IconProps) {
   );
 }
 
+/** A plus for adding playlists/tracks. */
+export function PlusIcon(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <path d="M12 5v14" />
+      <path d="M5 12h14" />
+    </svg>
+  );
+}
+
 /** A gear for the settings menu. */
 export function SettingsIcon(props: IconProps) {
   return (

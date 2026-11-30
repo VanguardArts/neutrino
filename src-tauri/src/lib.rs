@@ -9,6 +9,7 @@ mod audio;
 mod commands;
 mod decoder;
 mod metadata;
+mod playlist;
 mod spectrum;
 mod store;
 
@@ -55,6 +56,12 @@ fn with_commands<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builde
         commands::store_get,
         commands::store_set,
         commands::store_keys,
+        commands::playlist_list,
+        commands::playlist_create,
+        commands::playlist_delete,
+        commands::playlist_rename,
+        commands::playlist_get,
+        commands::playlist_set_tracks,
     ])
 }
 

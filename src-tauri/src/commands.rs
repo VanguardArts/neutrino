@@ -12,6 +12,7 @@ use crate::metadata::{
     read_artwork, read_metadata, scan_folder as scan, write_metadata, EditableTags, Track,
     TrackMetadata,
 };
+use crate::playlist::{Playlist, PlaylistInfo};
 use crate::spectrum::SpectrumFrame;
 use crate::store::StoreState;
 use crate::PendingFiles;
@@ -118,4 +119,38 @@ pub fn store_set(
 #[tauri::command]
 pub fn store_keys(store: State<'_, StoreState>, collection: String) -> Result<Vec<String>, String> {
     store.keys(&collection)
+}
+
+#[tauri::command]
+pub fn playlist_list(store: State<'_, StoreState>) -> Result<Vec<PlaylistInfo>, String> {
+    crate::playlist::list(&store)
+}
+
+#[tauri::command]
+pub fn playlist_create(store: State<'_, StoreState>, name: String) -> Result<PlaylistInfo, String> {
+    crate::playlist::create(&store, &name)
+}
+
+#[tauri::command]
+pub fn playlist_delete(store: State<'_, StoreState>, id: String) -> Result<(), String> {
+    crate::playlist::delete(&store, &id)
+}
+
+#[tauri::command]
+pub fn playlist_rename(store: State<'_, StoreState>, id: String, name: String) -> Result<(), String> {
+    crate::playlist::rename(&store, &id, &name)
+}
+
+#[tauri::command]
+pub fn playlist_get(store: State<'_, StoreState>, id: String) -> Result<Playlist, String> {
+    crate::playlist::get(&store, &id)
+}
+
+#[tauri::command]
+pub fn playlist_set_tracks(
+    store: State<'_, StoreState>,
+    id: String,
+    paths: Vec<String>,
+) -> Result<PlaylistInfo, String> {
+    crate::playlist::set_tracks(&store, &id, paths)
 }

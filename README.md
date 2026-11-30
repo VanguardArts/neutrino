@@ -39,6 +39,8 @@ Built by [Vanguard Arts Software](https://github.com/VanguardArts).
   and edit the standard fields (title, artist, album, album artist, genre,
   year, track, disc, composer, comment), written back natively via `lofty`
   without re-encoding the audio.
+- **Playlists** — create, open, and delete named playlists; add tracks by
+  selection, with their own playback queue.
 - **Cross-platform** — native installers for Windows, macOS (Intel + Apple
   Silicon), and Linux.
 
@@ -107,7 +109,6 @@ directly.
 ## 🗺️ Roadmap
 
 - Gapless playback
-- Playlists
 - OS media-key integration (MPRIS / SMTC / Now Playing)
 - Equalizer (real-time DSP)
 - More formats and replay-gain

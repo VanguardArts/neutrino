@@ -52,6 +52,18 @@ export interface EditableTags {
   comment: string;
 }
 
+export interface PlaylistInfo {
+  id: string;
+  name: string;
+  trackCount: number;
+}
+
+export interface Playlist {
+  id: string;
+  name: string;
+  tracks: Track[];
+}
+
 export interface TrackMetadata {
   format: string;
   sampleRate: number | null;

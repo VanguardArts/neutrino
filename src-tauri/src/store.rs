@@ -82,6 +82,20 @@ impl StoreState {
         Ok(())
     }
 
+    pub fn delete(&self, collection: &str, key: &str) -> Result<(), String> {
+        let mut guard = self.connection()?;
+        if guard.is_none() {
+            *guard = Some(self.open()?);
+        }
+        let conn = guard.as_ref().unwrap();
+        conn.execute(
+            "DELETE FROM kv WHERE collection = ?1 AND key = ?2",
+            rusqlite::params![collection, key],
+        )
+        .map_err(|e| format!("delete: {e}"))?;
+        Ok(())
+    }
+
     pub fn keys(&self, collection: &str) -> Result<Vec<String>, String> {
         let mut guard = self.connection()?;
         if guard.is_none() {

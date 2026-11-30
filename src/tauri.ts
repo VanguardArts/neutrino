@@ -1,5 +1,13 @@
 import { invoke } from '@tauri-apps/api/core';
-import type { EditableTags, PlayerState, SpectrumFrame, Track, TrackMetadata } from './types';
+import type {
+  EditableTags,
+  Playlist,
+  PlaylistInfo,
+  PlayerState,
+  SpectrumFrame,
+  Track,
+  TrackMetadata,
+} from './types';
 
 /** True when running inside the Tauri shell (vs. plain `vite dev` in a browser). */
 export const isTauri = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
@@ -66,4 +74,28 @@ export async function storeGet(collection: string, key: string): Promise<string 
 
 export async function storeSet(collection: string, key: string, value: string): Promise<void> {
   return invoke<void>('store_set', { collection, key, value });
+}
+
+export async function listPlaylists(): Promise<PlaylistInfo[]> {
+  return invoke<PlaylistInfo[]>('playlist_list');
+}
+
+export async function createPlaylist(name: string): Promise<PlaylistInfo> {
+  return invoke<PlaylistInfo>('playlist_create', { name });
+}
+
+export async function deletePlaylist(id: string): Promise<void> {
+  return invoke<void>('playlist_delete', { id });
+}
+
+export async function renamePlaylist(id: string, name: string): Promise<void> {
+  return invoke<void>('playlist_rename', { id, name });
+}
+
+export async function getPlaylist(id: string): Promise<Playlist> {
+  return invoke<Playlist>('playlist_get', { id });
+}
+
+export async function setPlaylistTracks(id: string, paths: string[]): Promise<PlaylistInfo> {
+  return invoke<PlaylistInfo>('playlist_set_tracks', { id, paths });
 }

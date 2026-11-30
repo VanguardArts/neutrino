@@ -8,18 +8,23 @@ import { Slider } from './ui/slider';
 import { Empty } from './ui/empty';
 import { cn } from './lib/utils';
 import { formatTime } from './lib/format';
-import type { PlayerState, PlaybackMode, Track } from './types';
+import type { PlayerState, PlaybackMode, Playlist, PlaylistInfo, Track } from './types';
 import { Visualizer, type VisualizerStyle } from './Visualizer';
 import { MetadataEditor } from './MetadataEditor';
 import {
+  createPlaylist,
+  deletePlaylist,
+  getPlaylist,
   getState,
   isTauri,
+  listPlaylists,
   pause,
   play,
   readTrack,
   resume,
   scanFolder,
   seek,
+  setPlaylistTracks,
   setVolume,
   stop,
   storeGet,
@@ -32,6 +37,7 @@ import {
   ListMusicIcon,
   LogoIcon,
   MusicNoteIcon,
+  PlusIcon,
   PauseIcon,
   PlayIcon,
   RepeatIcon,
@@ -153,9 +159,17 @@ export default function App() {
   const [frameView, setFrameView] = useState<FrameView>('artwork');
   const [visualizerStyle, setVisualizerStyle] = useState<VisualizerStyle>('halo');
   const [editingTrack, setEditingTrack] = useState<Track | null>(null);
+  const [playlists, setPlaylists] = useState<PlaylistInfo[]>([]);
+  const [activePlaylistId, setActivePlaylistId] = useState<string | null>(null);
+  const [activePlaylist, setActivePlaylist] = useState<Playlist | null>(null);
+  const [creatingPlaylist, setCreatingPlaylist] = useState(false);
+  const [newPlaylistName, setNewPlaylistName] = useState('');
 
   // Mirrored into refs so the poll loop always reads fresh values.
   const tracksRef = useRef(tracks);
+  // The list currently driving playback (library or the active playlist). It is
+  // set explicitly whenever playback is (re)started from a particular list.
+  const queueRef = useRef<Track[]>([]);
   const openedTracksRef = useRef(openedTracks);
   const indexRef = useRef(index);
   const modeRef = useRef(mode);
@@ -230,7 +244,7 @@ export default function App() {
 
   const playIndex = useCallback(
     async (i: number) => {
-      const list = tracksRef.current;
+      const list = queueRef.current;
       if (i < 0 || i >= list.length) return;
       const track = list[i];
       setIndex(i);
@@ -272,6 +286,8 @@ export default function App() {
       const list = mergeTracks(tracksRef.current, loaded);
       tracksRef.current = list;
       setTracks(list);
+      // Files opened externally play from the library queue.
+      queueRef.current = list;
 
       const first = loaded[0];
       const i = list.findIndex((t) => t.path === first.path);
@@ -290,7 +306,7 @@ export default function App() {
   );
 
   const next = useCallback(() => {
-    const list = tracksRef.current;
+    const list = queueRef.current;
     if (list.length === 0) return;
     const cur = indexRef.current;
     const m = modeRef.current;
@@ -314,7 +330,7 @@ export default function App() {
   }, [playIndex]);
 
   const prev = useCallback(() => {
-    const list = tracksRef.current;
+    const list = queueRef.current;
     if (list.length === 0) return;
     const cur = indexRef.current;
     let n = cur <= 0 ? list.length - 1 : cur - 1;
@@ -460,8 +476,81 @@ export default function App() {
   };
 
   const playTrack = (track: Track) => {
-    const i = tracksRef.current.findIndex((t) => t.path === track.path);
-    if (i >= 0) void playIndex(i);
+    const list = activePlaylist ? activePlaylist.tracks : tracks;
+    const i = list.findIndex((t) => t.path === track.path);
+    if (i >= 0) {
+      queueRef.current = list;
+      void playIndex(i);
+    }
+  };
+
+  // Playlists — load once, then manage via create/delete/open.
+  useEffect(() => {
+    if (!isTauri) return;
+    listPlaylists().then(setPlaylists).catch(() => {});
+  }, []);
+
+  const refreshPlaylists = useCallback(async () => {
+    try {
+      setPlaylists(await listPlaylists());
+    } catch (e) {
+      setError(String(e));
+    }
+  }, []);
+
+  const openPlaylist = useCallback(async (id: string) => {
+    try {
+      const pl = await getPlaylist(id);
+      setActivePlaylistId(id);
+      setActivePlaylist(pl);
+    } catch (e) {
+      setError(String(e));
+    }
+  }, []);
+
+  const closePlaylist = () => {
+    setActivePlaylistId(null);
+    setActivePlaylist(null);
+  };
+
+  const submitNewPlaylist = async () => {
+    const name = newPlaylistName.trim();
+    if (!name) return;
+    try {
+      const info = await createPlaylist(name);
+      setNewPlaylistName('');
+      setCreatingPlaylist(false);
+      await refreshPlaylists();
+      await openPlaylist(info.id);
+    } catch (e) {
+      setError(String(e));
+    }
+  };
+
+  const removePlaylist = async (id: string) => {
+    try {
+      await deletePlaylist(id);
+      if (activePlaylistId === id) closePlaylist();
+      await refreshPlaylists();
+    } catch (e) {
+      setError(String(e));
+    }
+  };
+
+  const addSelectedToPlaylist = async () => {
+    if (!activePlaylist) return;
+    const paths = selected.size
+      ? Array.from(selected)
+      : displayed.map((t) => t.path);
+    const existing = new Set(activePlaylist.tracks.map((t) => t.path));
+    const merged = activePlaylist.tracks.map((t) => t.path);
+    for (const p of paths) if (!existing.has(p)) merged.push(p);
+    try {
+      await setPlaylistTracks(activePlaylist.id, merged);
+      await openPlaylist(activePlaylist.id);
+    } catch (e) {
+      setError(String(e));
+    }
   };
 
   // Single click selects (plain = one, ctrl/cmd = toggle, shift = range);
@@ -477,7 +566,7 @@ export default function App() {
       const hi = Math.max(anchor, listIndex);
       const next = new Set<string>();
       for (let i = lo; i <= hi; i++) {
-        const t = tracks[i];
+        const t = displayed[i];
         if (t) next.add(t.path);
       }
       setSelected(next);
@@ -502,8 +591,12 @@ export default function App() {
     } else if (index >= 0 && player.paused) {
       setPlayer((p) => ({ ...p, paused: false, playing: true }));
       await resume().catch(() => {});
-    } else if (tracks.length) {
-      await playIndex(0);
+    } else {
+      const list = activePlaylist ? activePlaylist.tracks : tracks;
+      if (list.length) {
+        queueRef.current = list;
+        await playIndex(0);
+      }
     }
   };
 
@@ -632,8 +725,18 @@ export default function App() {
     );
   }, [tracks, search]);
 
-  const currentTrack = index >= 0 ? tracks[index] : null;
-  const isPlaying = player.playing && index >= 0;
+  // The list shown in the main pane (a playlist, or the search-filtered library).
+  const displayed = activePlaylist ? activePlaylist.tracks : visible;
+
+  // The currently-playing track, resolved from the backend's `player.path` so it
+  // survives switching between library and playlist views.
+  const currentTrack = useMemo(() => {
+    if (!player.path) return null;
+    const inPlaylist = activePlaylist?.tracks.find((t) => t.path === player.path);
+    return inPlaylist ?? tracks.find((t) => t.path === player.path) ?? null;
+  }, [player.path, activePlaylist, tracks]);
+
+  const isPlaying = player.playing && currentTrack !== null;
 
   const modeIcon = (() => {
     if (mode === 'shuffle') return <ShuffleIcon size={16} />;
@@ -776,7 +879,17 @@ export default function App() {
         {/* Library sidebar */}
         <aside className="hidden w-60 shrink-0 flex-col border-r md:flex">
           <div className="flex items-center justify-between px-4 py-3">
-            <div className="caption">Library</div>
+            <button
+              onClick={closePlaylist}
+              className={cn(
+                'caption',
+                activePlaylistId === null
+                  ? 'text-primary'
+                  : 'text-muted-foreground hover:text-foreground',
+              )}
+            >
+              Library
+            </button>
             {scanning && <div className="caption text-primary">Scanning…</div>}
           </div>
           <div className="flex flex-col gap-1 px-3 pb-3">
@@ -801,27 +914,125 @@ export default function App() {
               <div className="px-2 py-1 text-xs text-muted-foreground">No folders yet.</div>
             )}
           </div>
+
+          {/* Playlists */}
+          <div className="flex flex-col gap-1 border-t px-3 py-2">
+            <div className="flex items-center justify-between px-2 pb-1">
+              <div className="caption">Playlists</div>
+              <button
+                onClick={() => setCreatingPlaylist(true)}
+                className="text-muted-foreground hover:text-foreground"
+                aria-label="New playlist"
+                title="New playlist"
+              >
+                <PlusIcon size={14} />
+              </button>
+            </div>
+            {creatingPlaylist && (
+              <div className="flex items-center gap-1 px-2 pb-1">
+                <input
+                  autoFocus
+                  value={newPlaylistName}
+                  onChange={(e) => setNewPlaylistName(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') void submitNewPlaylist();
+                    if (e.key === 'Escape') {
+                      setCreatingPlaylist(false);
+                      setNewPlaylistName('');
+                    }
+                  }}
+                  placeholder="Playlist name…"
+                  className="h-7 w-full rounded-md border border-input bg-card px-2 text-xs outline-none placeholder:text-muted-foreground focus:border-ring"
+                />
+                <Button size="sm" onClick={submitNewPlaylist}>
+                  Create
+                </Button>
+              </div>
+            )}
+            {playlists.map((pl) => (
+              <div
+                key={pl.id}
+                onClick={() => void openPlaylist(pl.id)}
+                className={cn(
+                  'group flex cursor-pointer items-center gap-2 rounded-md px-2 py-1 text-xs text-muted-foreground hover:bg-secondary',
+                  activePlaylistId === pl.id && 'bg-secondary text-foreground',
+                )}
+              >
+                <ListMusicIcon size={13} className="shrink-0" />
+                <span className="truncate">{pl.name}</span>
+                <span className="ml-auto shrink-0 text-[0.6rem] tabular text-muted-foreground">
+                  {pl.trackCount}
+                </span>
+                <button
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    void removePlaylist(pl.id);
+                  }}
+                  className="shrink-0 opacity-0 transition-opacity group-hover:opacity-100"
+                  aria-label={`Delete ${pl.name}`}
+                  title="Delete playlist"
+                >
+                  <XIcon size={13} />
+                </button>
+              </div>
+            ))}
+            {playlists.length === 0 && !creatingPlaylist && (
+              <div className="px-2 py-1 text-xs text-muted-foreground">No playlists yet.</div>
+            )}
+          </div>
+
           <div className="mt-auto border-t px-4 py-3">
-            <div className="caption">{tracks.length} tracks</div>
+            <div className="caption">
+              {activePlaylist
+                ? `${activePlaylist.tracks.length} in playlist`
+                : `${tracks.length} tracks`}
+            </div>
           </div>
         </aside>
 
         {/* Track list */}
         <main className="flex min-w-0 flex-1 flex-col">
+          {activePlaylist && (
+            <div className="flex items-center gap-2 border-b px-4 py-2">
+              <ListMusicIcon size={15} className="text-primary" />
+              <span className="truncate text-sm font-medium">{activePlaylist.name}</span>
+              <span className="text-xs tabular text-muted-foreground">
+                {activePlaylist.tracks.length}
+              </span>
+              <div className="ml-auto flex items-center gap-2">
+                {selected.size > 0 && (
+                  <Button size="sm" variant="secondary" onClick={addSelectedToPlaylist}>
+                    <PlusIcon size={14} /> Add {selected.size}
+                  </Button>
+                )}
+                <Button size="sm" variant="ghost" onClick={closePlaylist}>
+                  Back to library
+                </Button>
+              </div>
+            </div>
+          )}
           <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
             <div className="overflow-y-auto">
-              {visible.length === 0 ? (
+              {displayed.length === 0 ? (
                 <Empty
                   className="h-[60vh]"
                   icon={<MusicNoteIcon size={40} />}
-                  title={tracks.length === 0 ? 'Your library is empty' : 'No matches'}
+                  title={
+                    activePlaylist
+                      ? 'Playlist is empty'
+                      : tracks.length === 0
+                        ? 'Your library is empty'
+                        : 'No matches'
+                  }
                   description={
-                    tracks.length === 0
-                      ? 'Add a folder of music to get started. Everything stays on this device.'
-                      : 'Try a different search.'
+                    activePlaylist
+                      ? 'Open the library, select tracks, and add them to this playlist.'
+                      : tracks.length === 0
+                        ? 'Add a folder of music to get started. Everything stays on this device.'
+                        : 'Try a different search.'
                   }
                   action={
-                    tracks.length === 0 ? (
+                    tracks.length === 0 && !activePlaylist ? (
                       <Button onClick={addFolder}>
                         <FolderPlusIcon size={15} />
                         Add a music folder
@@ -830,10 +1041,10 @@ export default function App() {
                   }
                 />
               ) : (
-                visible.map((track) => {
+                displayed.map((track) => {
                   const active = track.path === currentTrack?.path;
                   const isSelected = selected.has(track.path);
-                  const listIndex = tracks.findIndex((t) => t.path === track.path);
+                  const listIndex = displayed.findIndex((t) => t.path === track.path);
                   return (
                     <button
                       key={track.path}
