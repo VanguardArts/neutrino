@@ -8,6 +8,7 @@ use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use rodio::source::SeekError;
 use rodio::{OutputStream, Sink, Source};
 
 /// `rodio::OutputStream` wraps a `cpal::Stream`, which is marked `!Send`/
@@ -36,6 +37,84 @@ pub struct PlayerState {
     pub volume: f32,
 }
 
+/// How ReplayGain is applied to playback. `Off` ignores the tags entirely;
+/// `Track`/`Album` apply the corresponding gain tags (plus the pre-amp).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReplayGainMode {
+    Off,
+    Track,
+    Album,
+}
+
+impl ReplayGainMode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ReplayGainMode::Off => "off",
+            ReplayGainMode::Track => "track",
+            ReplayGainMode::Album => "album",
+        }
+    }
+
+    pub fn from_str(s: &str) -> Option<Self> {
+        match s {
+            "off" => Some(ReplayGainMode::Off),
+            "track" => Some(ReplayGainMode::Track),
+            "album" => Some(ReplayGainMode::Album),
+            _ => None,
+        }
+    }
+}
+
+/// Multiplies every sample by a constant gain factor. Unlike rodio's
+/// `amplify`, it clamps into the `i16` range to avoid wrap/clip surprises, and
+/// it implements `try_seek` by delegating (so seeking keeps working through any
+/// chain of wrappers).
+pub struct GainSource<S: Source<Item = i16>> {
+    inner: S,
+    factor: f32,
+}
+
+impl<S: Source<Item = i16>> GainSource<S> {
+    pub fn new(inner: S, factor: f32) -> Self {
+        Self { inner, factor }
+    }
+}
+
+impl<S: Source<Item = i16>> Iterator for GainSource<S> {
+    type Item = i16;
+
+    fn next(&mut self) -> Option<i16> {
+        let sample = self.inner.next()?;
+        if self.factor == 1.0 {
+            return Some(sample);
+        }
+        let scaled = (sample as f32 * self.factor).round().clamp(-32768.0, 32767.0);
+        Some(scaled as i16)
+    }
+}
+
+impl<S: Source<Item = i16>> Source for GainSource<S> {
+    fn current_frame_len(&self) -> Option<usize> {
+        self.inner.current_frame_len()
+    }
+
+    fn channels(&self) -> u16 {
+        self.inner.channels()
+    }
+
+    fn sample_rate(&self) -> u32 {
+        self.inner.sample_rate()
+    }
+
+    fn total_duration(&self) -> Option<Duration> {
+        self.inner.total_duration()
+    }
+
+    fn try_seek(&mut self, pos: Duration) -> Result<(), SeekError> {
+        self.inner.try_seek(pos)
+    }
+}
+
 pub struct Player {
     sink: Sink,
     // `_stream` must stay alive for the audio device to keep producing sound.
@@ -44,6 +123,8 @@ pub struct Player {
     current_duration: Option<Duration>,
     analyzer: crate::spectrum::Analyzer,
     eq: crate::eq::EqState,
+    replay_gain_mode: ReplayGainMode,
+    replay_gain_preamp: f32,
 }
 
 impl Player {
@@ -58,6 +139,8 @@ impl Player {
             current_duration: None,
             analyzer: crate::spectrum::Analyzer::new(),
             eq: crate::eq::EqState::new(),
+            replay_gain_mode: ReplayGainMode::Off,
+            replay_gain_preamp: 0.0,
         })
     }
 
@@ -74,8 +157,23 @@ impl Player {
         let tapped = crate::spectrum::TapSource::new(source, self.analyzer.clone());
         let eq = crate::eq::EqualizerSource::new(tapped, self.eq.gains_arc(), self.eq.enabled_arc());
 
+        // ReplayGain: turn the selected tag gain plus the user pre-amp into a
+        // linear factor, then apply it as the outermost (last) wrapper so it
+        // scales the already-equalized stream.
+        let rg = crate::metadata::read_replay_gain(path).unwrap_or_default();
+        let gain_db = match self.replay_gain_mode {
+            ReplayGainMode::Off => None,
+            ReplayGainMode::Track => rg.track_gain_db,
+            ReplayGainMode::Album => rg.album_gain_db,
+        };
+        let factor = match gain_db {
+            Some(db) => 10f32.powf((db + self.replay_gain_preamp).clamp(-60.0, 60.0) / 20.0),
+            None => 1.0,
+        };
+        let gain = GainSource::new(eq, factor);
+
         self.sink.stop();
-        self.sink.append(eq);
+        self.sink.append(gain);
         self.sink.play();
 
         self.current_path = Some(PathBuf::from(path));
@@ -111,6 +209,15 @@ impl Player {
 
     pub fn set_eq(&self, gains: [f32; crate::eq::EQ_BANDS], enabled: bool) {
         self.eq.set(gains, enabled);
+    }
+
+    pub fn set_replay_gain(&mut self, mode: ReplayGainMode, preamp_db: f32) {
+        self.replay_gain_mode = mode;
+        self.replay_gain_preamp = preamp_db.clamp(-20.0, 20.0);
+    }
+
+    pub fn replay_gain(&self) -> (ReplayGainMode, f32) {
+        (self.replay_gain_mode, self.replay_gain_preamp)
     }
 
     pub fn eq(&self) -> (Vec<f32>, bool) {

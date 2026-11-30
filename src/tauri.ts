@@ -5,6 +5,8 @@ import type {
   Playlist,
   PlaylistInfo,
   PlayerState,
+  ReplayGainMode,
+  ReplayGainSettings,
   SpectrumFrame,
   Track,
   TrackMetadata,
@@ -75,6 +77,14 @@ export async function setEq(gains: number[], enabled: boolean): Promise<void> {
 
 export async function getEq(): Promise<EqSettings> {
   return invoke<EqSettings>('get_eq');
+}
+
+export async function setReplayGain(mode: ReplayGainMode, preampDb: number): Promise<void> {
+  return invoke<void>('set_replay_gain', { mode, preampDb });
+}
+
+export async function getReplayGain(): Promise<ReplayGainSettings> {
+  return invoke<ReplayGainSettings>('get_replay_gain');
 }
 
 export async function storeGet(collection: string, key: string): Promise<string | null> {

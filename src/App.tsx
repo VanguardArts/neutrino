@@ -8,7 +8,7 @@ import { Slider } from './ui/slider';
 import { Empty } from './ui/empty';
 import { cn } from './lib/utils';
 import { formatTime } from './lib/format';
-import type { PlayerState, PlaybackMode, Playlist, PlaylistInfo, Track } from './types';
+import type { PlayerState, PlaybackMode, Playlist, PlaylistInfo, ReplayGainMode, Track } from './types';
 import { Visualizer, type VisualizerStyle } from './Visualizer';
 import { MetadataEditor } from './MetadataEditor';
 import { Equalizer } from './Equalizer';
@@ -27,6 +27,7 @@ import {
   seek,
   setEq,
   setPlaylistTracks,
+  setReplayGain,
   setVolume,
   stop,
   storeGet,
@@ -98,6 +99,8 @@ interface SavedState {
   seekStepSecs: number;
   eqGains: number[];
   eqEnabled: boolean;
+  replayGainMode: ReplayGainMode;
+  replayGainPreamp: number;
 }
 
 function sortTracks(list: Track[]): Track[] {
@@ -172,6 +175,8 @@ export default function App() {
   const [eqGains, setEqGains] = useState<number[]>(() => Array(10).fill(0));
   const [eqEnabled, setEqEnabled] = useState(false);
   const [eqOpen, setEqOpen] = useState(false);
+  const [replayGainMode, setReplayGainMode] = useState<ReplayGainMode>('off');
+  const [replayGainPreamp, setReplayGainPreamp] = useState(0);
 
   // Mirrored into refs so the poll loop always reads fresh values.
   const tracksRef = useRef(tracks);
@@ -256,6 +261,15 @@ export default function App() {
     setEqGains(g);
     setEqEnabled(enabled);
     if (isTauri) void setEq(g, enabled).catch(() => {});
+  }, []);
+
+  // ReplayGain mode + pre-amp: clamp the pre-amp, mirror into state, and push
+  // to the backend (applied when a track loads).
+  const applyReplayGain = useCallback((mode: ReplayGainMode, preampDb: number) => {
+    const p = Math.max(-20, Math.min(20, preampDb));
+    setReplayGainMode(mode);
+    setReplayGainPreamp(p);
+    if (isTauri) void setReplayGain(mode, p).catch(() => {});
   }, []);
 
   const playIndex = useCallback(
@@ -434,6 +448,14 @@ export default function App() {
           if (Array.isArray(saved.eqGains) && saved.eqGains.length === 10) {
             applyEq(saved.eqGains, saved.eqEnabled ?? false);
           }
+
+          const rgMode: ReplayGainMode =
+            saved.replayGainMode === 'track' || saved.replayGainMode === 'album'
+              ? saved.replayGainMode
+              : 'off';
+          const rgPreamp =
+            typeof saved.replayGainPreamp === 'number' ? saved.replayGainPreamp : 0;
+          applyReplayGain(rgMode, rgPreamp);
         }
       } catch {
         /* first run */
@@ -441,7 +463,7 @@ export default function App() {
         loadedRef.current = true;
       }
     })();
-  }, [applyEq]);
+  }, [applyEq, applyReplayGain]);
   useEffect(() => {
     if (!isTauri) return;
     getVersion().then(setAppVersion).catch(() => {});
@@ -473,9 +495,9 @@ export default function App() {
   // Persist library settings.
   useEffect(() => {
     if (!isTauri || !loadedRef.current) return;
-    const body: SavedState = { version: 1, folders, mode, volume: player.volume, theme, accent, seekStepSecs, eqGains, eqEnabled };
+    const body: SavedState = { version: 1, folders, mode, volume: player.volume, theme, accent, seekStepSecs, eqGains, eqEnabled, replayGainMode, replayGainPreamp };
     void storeSet(COLLECTION, LIBRARY_KEY, JSON.stringify(body)).catch(() => {});
-  }, [folders, mode, player.volume, theme, accent, seekStepSecs, eqGains, eqEnabled]);
+  }, [folders, mode, player.volume, theme, accent, seekStepSecs, eqGains, eqEnabled, replayGainMode, replayGainPreamp]);
 
   const addFolder = async () => {
     if (!isTauri) return;
@@ -878,6 +900,44 @@ export default function App() {
                   })}
                 </div>
                 <CustomSeekInput onChange={setSeekStepSecs} />
+              </div>
+
+              <div className="mb-3 border-t pt-3">
+                <div className="caption mb-2">Replay gain</div>
+                <div className="mb-2 flex gap-1 rounded-md bg-secondary p-0.5">
+                  {(['off', 'track', 'album'] as ReplayGainMode[]).map((m) => (
+                    <button
+                      key={m}
+                      onClick={() => applyReplayGain(m, replayGainPreamp)}
+                      className={cn(
+                        'flex-1 rounded px-1 py-1 text-xs capitalize transition-colors',
+                        replayGainMode === m
+                          ? 'bg-primary text-primary-foreground'
+                          : 'text-muted-foreground hover:text-foreground',
+                      )}
+                    >
+                      {m}
+                    </button>
+                  ))}
+                </div>
+                <div className="mb-1 flex items-center justify-between">
+                  <span className="text-xs text-muted-foreground">Pre-amp</span>
+                  <span className="text-xs tabular text-primary">
+                    {replayGainPreamp > 0 ? '+' : ''}
+                    {replayGainPreamp.toFixed(1)} dB
+                  </span>
+                </div>
+                <Slider
+                  min={-20}
+                  max={20}
+                  step={0.5}
+                  value={replayGainPreamp}
+                  onValueChange={(v) => applyReplayGain(replayGainMode, v)}
+                  aria-label="Replay gain pre-amp"
+                />
+                <p className="mt-2 text-[0.65rem] leading-snug text-muted-foreground">
+                  Normalizes loudness from embedded ReplayGain tags. Applied when a track loads.
+                </p>
               </div>
 
               <div className="border-t pt-3">

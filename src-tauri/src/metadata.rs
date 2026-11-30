@@ -402,6 +402,41 @@ fn mime_from_bytes(data: &[u8]) -> &'static str {
     }
 }
 
+/// ReplayGain values present on a track, read from its tags.
+#[derive(Debug, Clone, Copy, Default, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReplayGainInfo {
+    pub track_gain_db: Option<f32>,
+    pub album_gain_db: Option<f32>,
+}
+
+/// Parses a ReplayGain tag value such as `"-7.20 dB"`, `"+1.5dB"`, or `"0.0"`
+/// down to its leading float. Returns `None` when there is no numeric prefix.
+fn parse_replay_gain_db(value: &str) -> Option<f32> {
+    let s = value.trim();
+    let end = s
+        .char_indices()
+        .find(|(_, c)| !(c.is_ascii_digit() || matches!(c, '-' | '+' | '.')))
+        .map(|(i, _)| i)
+        .unwrap_or(s.len());
+    s[..end].trim().parse::<f32>().ok()
+}
+
+/// Reads the ReplayGain track/album gain tags from a file, if present.
+pub fn read_replay_gain(path: &str) -> Result<ReplayGainInfo, String> {
+    let tagged = lofty::read_from_path(Path::new(path)).map_err(|e| e.to_string())?;
+    let Some(tag) = tagged.primary_tag().or_else(|| tagged.first_tag()) else {
+        return Ok(ReplayGainInfo::default());
+    };
+    let track_gain_db = tag
+        .get_string(&ItemKey::ReplayGainTrackGain)
+        .and_then(parse_replay_gain_db);
+    let album_gain_db = tag
+        .get_string(&ItemKey::ReplayGainAlbumGain)
+        .and_then(parse_replay_gain_db);
+    Ok(ReplayGainInfo { track_gain_db, album_gain_db })
+}
+
 /// Scans a directory tree and returns all tracks, sorted by path.
 pub fn scan_folder(dir: &str) -> Result<Vec<Track>, String> {
     let root = PathBuf::from(dir);

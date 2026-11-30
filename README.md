@@ -43,6 +43,8 @@ Built by [Vanguard Arts Software](https://github.com/VanguardArts).
   selection, with their own playback queue.
 - **10-band equalizer** — real-time biquad DSP with presets, applied in the
   native playback engine (no re-encode).
+- **ReplayGain** — loudness normalization from embedded track/album ReplayGain
+  tags, with an optional pre-amp (Settings → Replay gain).
 - **Cross-platform** — native installers for Windows, macOS (Intel + Apple
   Silicon), and Linux.
 
@@ -112,7 +114,7 @@ directly.
 
 - Gapless playback
 - OS media-key integration (MPRIS / SMTC / Now Playing)
-- More formats and replay-gain
+- More formats (e.g. additional codec support)
 
 ## 📜 License
 

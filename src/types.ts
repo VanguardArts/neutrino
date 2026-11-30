@@ -69,6 +69,13 @@ export interface EqSettings {
   enabled: boolean;
 }
 
+export type ReplayGainMode = 'off' | 'track' | 'album';
+
+export interface ReplayGainSettings {
+  mode: ReplayGainMode;
+  preampDb: number;
+}
+
 export interface TrackMetadata {
   format: string;
   sampleRate: number | null;

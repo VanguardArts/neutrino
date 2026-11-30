@@ -7,12 +7,19 @@ use std::sync::Mutex;
 
 use tauri::State;
 
-use crate::audio::{Player, PlayerState};
+use crate::audio::{Player, PlayerState, ReplayGainMode};
 use crate::metadata::{
     read_artwork, read_metadata, scan_folder as scan, write_metadata, EditableTags, Track,
     TrackMetadata,
 };
 use crate::eq::EqSettings;
+
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReplayGainSettings {
+    pub mode: String,
+    pub preamp_db: f32,
+}
 use crate::playlist::{Playlist, PlaylistInfo};
 use crate::spectrum::SpectrumFrame;
 use crate::store::StoreState;
@@ -129,6 +136,30 @@ pub fn get_eq(player: State<'_, Mutex<Player>>) -> Result<EqSettings, String> {
         .map_err(|_| "player lock poisoned".to_string())?
         .eq();
     Ok(EqSettings { gains, enabled })
+}
+
+#[tauri::command]
+pub fn set_replay_gain(
+    player: State<'_, Mutex<Player>>,
+    mode: String,
+    preamp_db: f32,
+) -> Result<(), String> {
+    let mode = ReplayGainMode::from_str(&mode)
+        .ok_or_else(|| format!("unknown replay gain mode: {mode}"))?;
+    player
+        .lock()
+        .map_err(|_| "player lock poisoned".to_string())?
+        .set_replay_gain(mode, preamp_db);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn get_replay_gain(player: State<'_, Mutex<Player>>) -> Result<ReplayGainSettings, String> {
+    let (mode, preamp_db) = player
+        .lock()
+        .map_err(|_| "player lock poisoned".to_string())?
+        .replay_gain();
+    Ok(ReplayGainSettings { mode: mode.as_str().to_string(), preamp_db })
 }
 
 #[tauri::command]

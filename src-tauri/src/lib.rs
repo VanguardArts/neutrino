@@ -56,6 +56,8 @@ fn with_commands<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builde
         commands::get_spectrum,
         commands::set_eq,
         commands::get_eq,
+        commands::set_replay_gain,
+        commands::get_replay_gain,
         commands::store_get,
         commands::store_set,
         commands::store_keys,
