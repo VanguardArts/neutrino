@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { MouseEvent as ReactMouseEvent } from 'react';
+import { listen } from '@tauri-apps/api/event';
 import { open } from '@tauri-apps/plugin-dialog';
 import { Button } from './ui/button';
 import { Slider } from './ui/slider';
@@ -11,12 +13,14 @@ import {
   isTauri,
   pause,
   play,
+  readTrack,
   resume,
   scanFolder,
   seek,
   setVolume,
   storeGet,
   storeSet,
+  takeOpenedFiles,
   trackArtwork,
 } from './tauri';
 import {
@@ -78,6 +82,8 @@ const initialPlayer: PlayerState = {
 
 export default function App() {
   const [tracks, setTracks] = useState<Track[]>([]);
+  const [openedTracks, setOpenedTracks] = useState<Track[]>([]);
+  const [selected, setSelected] = useState<Set<string>>(new Set());
   const [folders, setFolders] = useState<string[]>([]);
   const [index, setIndex] = useState(-1);
   const [mode, setMode] = useState<PlaybackMode>('normal');
@@ -90,8 +96,10 @@ export default function App() {
 
   // Mirrored into refs so the poll loop always reads fresh values.
   const tracksRef = useRef(tracks);
+  const openedTracksRef = useRef(openedTracks);
   const indexRef = useRef(index);
   const modeRef = useRef(mode);
+  const anchorRef = useRef(-1);
   const loadedRef = useRef(false);
   const lastVolumeRef = useRef(0.9);
 
@@ -132,6 +140,50 @@ export default function App() {
         setError(String(e));
       }
       void fetchArtwork(track.path);
+    },
+    [fetchArtwork],
+  );
+
+  // Handles audio files opened from outside the app (double-clicked in a file
+  // manager, "Open With", or a second `neutrino <file>` invocation). Reads each
+  // file's metadata, merges it into the library, and autoplays the first one.
+  const applyOpenedPaths = useCallback(
+    async (paths: string[]) => {
+      const unique = Array.from(new Set(paths.filter((p) => p && p.trim() !== '')));
+      if (unique.length === 0) return;
+
+      const loaded: Track[] = [];
+      for (const p of unique) {
+        try {
+          loaded.push(await readTrack(p));
+        } catch (e) {
+          setError(String(e));
+        }
+      }
+      if (loaded.length === 0) return;
+
+      // Remember opened files separately so a re-scan of library folders never
+      // drops them.
+      const kept = mergeTracks(openedTracksRef.current, loaded);
+      openedTracksRef.current = kept;
+      setOpenedTracks(kept);
+
+      const list = mergeTracks(tracksRef.current, loaded);
+      tracksRef.current = list;
+      setTracks(list);
+
+      const first = loaded[0];
+      const i = list.findIndex((t) => t.path === first.path);
+      if (i >= 0) {
+        setIndex(i);
+        try {
+          await play(first.path);
+          setPlayer((p) => ({ ...p, path: first.path, paused: false, playing: true }));
+        } catch (e) {
+          setError(String(e));
+        }
+        void fetchArtwork(first.path);
+      }
     },
     [fetchArtwork],
   );
@@ -194,6 +246,36 @@ export default function App() {
     return () => clearInterval(id);
   }, [next, playIndex]);
 
+  // Intercept files opened from outside the app. On cold start the path(s) sit
+  // in the `PendingFiles` buffer (queried once); on a running instance they
+  // arrive via the `open-file` event emitted by the single-instance handler.
+  useEffect(() => {
+    if (!isTauri) return;
+    let unlisten: (() => void) | undefined;
+    let active = true;
+
+    (async () => {
+      try {
+        const paths = await takeOpenedFiles();
+        if (active && paths.length) await applyOpenedPaths(paths);
+      } catch {
+        /* first run / no pending files */
+      }
+    })();
+
+    void listen<string[]>('open-file', (event) => {
+      void applyOpenedPaths(event.payload);
+    }).then((fn) => {
+      if (active) unlisten = fn;
+      else fn();
+    });
+
+    return () => {
+      active = false;
+      unlisten?.();
+    };
+  }, [applyOpenedPaths]);
+
   // Load persisted library, then rescan folders into `tracks`.
   useEffect(() => {
     if (!isTauri) return;
@@ -231,6 +313,8 @@ export default function App() {
           setError(String(e));
         }
       }
+      // Keep externally-opened files even when they live outside a library folder.
+      merged = mergeTracks(merged, openedTracksRef.current);
       if (!cancelled) setTracks(merged);
       setScanning(false);
     })();
@@ -265,6 +349,37 @@ export default function App() {
   const playTrack = (track: Track) => {
     const i = tracksRef.current.findIndex((t) => t.path === track.path);
     if (i >= 0) void playIndex(i);
+  };
+
+  // Single click selects (plain = one, ctrl/cmd = toggle, shift = range);
+  // double click plays (handled separately on the row).
+  const handleTrackClick = (
+    track: Track,
+    listIndex: number,
+    e: ReactMouseEvent<HTMLButtonElement>,
+  ) => {
+    const anchor = anchorRef.current;
+    if (e.shiftKey && anchor >= 0) {
+      const lo = Math.min(anchor, listIndex);
+      const hi = Math.max(anchor, listIndex);
+      const next = new Set<string>();
+      for (let i = lo; i <= hi; i++) {
+        const t = tracks[i];
+        if (t) next.add(t.path);
+      }
+      setSelected(next);
+    } else if (e.ctrlKey || e.metaKey) {
+      setSelected((prev) => {
+        const next = new Set(prev);
+        if (next.has(track.path)) next.delete(track.path);
+        else next.add(track.path);
+        return next;
+      });
+      anchorRef.current = listIndex;
+    } else {
+      setSelected(new Set([track.path]));
+      anchorRef.current = listIndex;
+    }
   };
 
   const togglePlay = async () => {
@@ -422,13 +537,17 @@ export default function App() {
               ) : (
                 visible.map((track) => {
                   const active = track.path === currentTrack?.path;
+                  const isSelected = selected.has(track.path);
+                  const listIndex = tracks.findIndex((t) => t.path === track.path);
                   return (
                     <button
                       key={track.path}
-                      onClick={() => playTrack(track)}
+                      onClick={(e) => handleTrackClick(track, listIndex, e)}
+                      onDoubleClick={() => playTrack(track)}
                       className={cn(
                         'flex w-full items-center gap-3 border-b border-border/60 px-4 py-2 text-left transition-colors hover:bg-secondary',
                         active && 'bg-secondary',
+                        isSelected && !active && 'track-selected',
                       )}
                     >
                       <span

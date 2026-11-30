@@ -150,6 +150,15 @@
   box-shadow: inset 0 0 0 999px var(--elevate-2);
 }
 
+/* Selected playlist row (single / ctrl / shift selection). A soft violet tint
+   that deepens on hover, distinct from the gray `bg-secondary` playback state. */
+.track-selected {
+  background-color: color-mix(in oklch, var(--primary) 14%, transparent);
+}
+.track-selected:hover {
+  background-color: color-mix(in oklch, var(--primary) 22%, transparent);
+}
+
 /* Thin scrollbars, quiet and consistent with the theme. */
 * {
   scrollbar-width: thin;

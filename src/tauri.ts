@@ -12,6 +12,14 @@ export async function trackArtwork(path: string): Promise<string | null> {
   return invoke<string | null>('track_artwork', { path });
 }
 
+export async function readTrack(path: string): Promise<Track> {
+  return invoke<Track>('read_track', { path });
+}
+
+export async function takeOpenedFiles(): Promise<string[]> {
+  return invoke<string[]>('take_opened_files');
+}
+
 export async function play(path: string): Promise<void> {
   return invoke<void>('play', { path });
 }

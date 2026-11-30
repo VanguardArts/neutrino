@@ -10,6 +10,7 @@ use tauri::State;
 use crate::audio::{Player, PlayerState};
 use crate::metadata::{scan_folder as scan, read_artwork, Track};
 use crate::store::StoreState;
+use crate::PendingFiles;
 
 #[tauri::command]
 pub fn scan_folder(dir: String) -> Result<Vec<Track>, String> {
@@ -19,6 +20,20 @@ pub fn scan_folder(dir: String) -> Result<Vec<Track>, String> {
 #[tauri::command]
 pub fn track_artwork(path: String) -> Result<Option<String>, String> {
     read_artwork(&path)
+}
+
+#[tauri::command]
+pub fn read_track(path: String) -> Result<Track, String> {
+    Ok(crate::metadata::read_track(std::path::Path::new(&path)))
+}
+
+#[tauri::command]
+pub fn take_opened_files(state: State<'_, PendingFiles>) -> Result<Vec<String>, String> {
+    let mut guard = state
+        .0
+        .lock()
+        .map_err(|_| "pending files lock poisoned".to_string())?;
+    Ok(std::mem::take(&mut *guard))
 }
 
 #[tauri::command]
