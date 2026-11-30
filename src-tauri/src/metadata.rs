@@ -9,9 +9,10 @@ use std::path::{Path, PathBuf};
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
+use lofty::config::WriteOptions;
 use lofty::file::{AudioFile, TaggedFileExt};
 use lofty::picture::PictureType;
-use lofty::tag::Accessor;
+use lofty::tag::{Accessor, ItemKey, ItemValue, Tag, TagExt};
 
 /// Extensions Neutrino will scan and attempt to read.
 pub const AUDIO_EXTENSIONS: &[&str] = &[
@@ -104,6 +105,266 @@ fn fallback_title(path: &Path) -> String {
     path.file_stem()
         .map(|s| s.to_string_lossy().into_owned())
         .unwrap_or_else(|| "Unknown".to_string())
+}
+
+/// A single embedded tag item, surfaced read-only in the metadata viewer.
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TagField {
+    pub key: String,
+    pub value: String,
+    /// True when the value is binary (e.g. embedded art) and not editable text.
+    pub binary: bool,
+}
+
+/// The standard, user-editable tag fields. Empty strings mean "clear this tag".
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EditableTags {
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub artist: String,
+    #[serde(default)]
+    pub album_artist: String,
+    #[serde(default)]
+    pub album: String,
+    #[serde(default)]
+    pub genre: String,
+    /// "2024" — parsed to a u32 on write; empty clears it.
+    #[serde(default)]
+    pub year: String,
+    /// "3" or "3/12" — track number/total; empty clears both.
+    #[serde(default)]
+    pub track: String,
+    /// "1" or "1/2" — disc number/total; empty clears both.
+    #[serde(default)]
+    pub disc: String,
+    #[serde(default)]
+    pub composer: String,
+    #[serde(default)]
+    pub comment: String,
+}
+
+/// Everything the metadata panel needs: technical details, every embedded field
+/// (for the read-only viewer), and the editable standard fields.
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TrackMetadata {
+    pub format: String,
+    pub sample_rate: Option<u32>,
+    pub bit_rate: Option<u32>,
+    pub bit_depth: Option<u8>,
+    pub channels: Option<u8>,
+    pub file_size_bytes: u64,
+    pub fields: Vec<TagField>,
+    pub editable: EditableTags,
+}
+
+fn format_label(path: &Path) -> String {
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.to_ascii_lowercase())
+        .unwrap_or_default();
+    match ext.as_str() {
+        "mp3" => "MP3".to_string(),
+        "flac" => "FLAC".to_string(),
+        "ogg" | "oga" => "Ogg Vorbis".to_string(),
+        "opus" => "Opus".to_string(),
+        "m4a" | "mp4" | "m4b" => "MPEG-4 (AAC)".to_string(),
+        "aac" => "AAC".to_string(),
+        "wav" => "WAV".to_string(),
+        "aif" | "aiff" => "AIFF".to_string(),
+        "wv" => "WavPack".to_string(),
+        "ape" => "Monkey's Audio".to_string(),
+        "caf" => "CAF".to_string(),
+        _ => ext.to_uppercase(),
+    }
+}
+
+fn value_display(v: &ItemValue) -> (String, bool) {
+    match v {
+        ItemValue::Text(s) | ItemValue::Locator(s) => (s.clone(), false),
+        ItemValue::Binary(b) => (format!("({} bytes)", b.len()), true),
+    }
+}
+
+/// Reads full metadata for one file: technical details + all tag items.
+pub fn read_metadata(path: &str) -> Result<TrackMetadata, String> {
+    let p = Path::new(path);
+    let tagged = lofty::read_from_path(p).map_err(|e| e.to_string())?;
+    let props = tagged.properties();
+
+    let file_size_bytes = std::fs::metadata(p).map(|m| m.len()).unwrap_or(0);
+
+    let tag = tagged.primary_tag().or_else(|| tagged.first_tag());
+
+    let fields = tag
+        .map(|t| {
+            t.items()
+                .map(|item| {
+                    let (value, binary) = value_display(item.value());
+                    TagField {
+                        key: format!("{:?}", item.key()),
+                        value,
+                        binary,
+                    }
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+
+    let editable = EditableTags {
+        title: tag.map(|t| t.title()).flatten().map(|s| s.into_owned()).unwrap_or_default(),
+        artist: tag.map(|t| t.artist()).flatten().map(|s| s.into_owned()).unwrap_or_default(),
+        album_artist: tag
+            .and_then(|t| t.get_string(&ItemKey::AlbumArtist))
+            .unwrap_or_default()
+            .to_string(),
+        album: tag.map(|t| t.album()).flatten().map(|s| s.into_owned()).unwrap_or_default(),
+        genre: tag.map(|t| t.genre()).flatten().map(|s| s.into_owned()).unwrap_or_default(),
+        year: tag.and_then(|t| t.year()).map(|y| y.to_string()).unwrap_or_default(),
+        track: match (tag.and_then(|t| t.track()), tag.and_then(|t| t.track_total())) {
+            (Some(n), Some(t)) => format!("{n}/{t}"),
+            (Some(n), None) => n.to_string(),
+            _ => String::new(),
+        },
+        disc: match (tag.and_then(|t| t.disk()), tag.and_then(|t| t.disk_total())) {
+            (Some(n), Some(t)) => format!("{n}/{t}"),
+            (Some(n), None) => n.to_string(),
+            _ => String::new(),
+        },
+        composer: tag
+            .and_then(|t| t.get_string(&ItemKey::Composer))
+            .unwrap_or_default()
+            .to_string(),
+        comment: tag
+            .map(|t| t.comment())
+            .flatten()
+            .map(|s| s.into_owned())
+            .unwrap_or_default(),
+    };
+
+    Ok(TrackMetadata {
+        format: format_label(p),
+        sample_rate: props.sample_rate(),
+        bit_rate: props.audio_bitrate(),
+        bit_depth: props.bit_depth(),
+        channels: props.channels(),
+        file_size_bytes,
+        fields,
+        editable,
+    })
+}
+
+/// "3" or "3/12" → (track, total).
+fn parse_pair(s: &str) -> Option<(u32, Option<u32>)> {
+    let s = s.trim();
+    if s.is_empty() {
+        return None;
+    }
+    if let Some((n, t)) = s.split_once('/') {
+        let n = n.trim().parse::<u32>().ok()?;
+        let t = t.trim().parse::<u32>().ok()?;
+        Some((n, Some(t)))
+    } else {
+        s.parse::<u32>().ok().map(|n| (n, None))
+    }
+}
+
+/// Applies tag edits in place and writes them back to the file. Empty string
+/// fields clear their tag; numeric fields that fail to parse are left as-is.
+pub fn write_metadata(path: &str, edits: EditableTags) -> Result<(), String> {
+    let p = Path::new(path);
+    let mut tagged = lofty::read_from_path(p).map_err(|e| e.to_string())?;
+
+    // Ensure at least one writable tag exists; if the file has none, create the
+    // format's primary tag type and write it on save.
+    if tagged.primary_tag().is_none() && tagged.first_tag().is_none() {
+        tagged.insert_tag(Tag::new(tagged.primary_tag_type()));
+    }
+
+    let tag = match tagged.primary_tag_mut() {
+        Some(t) => t,
+        None => match tagged.first_tag_mut() {
+            Some(t) => t,
+            None => return Err("this format has no writable tag".to_string()),
+        },
+    };
+
+    // Text fields — set when non-empty, clear when empty.
+    if edits.title.trim().is_empty() {
+        tag.remove_title();
+    } else {
+        tag.set_title(edits.title.trim().to_string());
+    }
+    if edits.artist.trim().is_empty() {
+        tag.remove_artist();
+    } else {
+        tag.set_artist(edits.artist.trim().to_string());
+    }
+    if edits.album.trim().is_empty() {
+        tag.remove_album();
+    } else {
+        tag.set_album(edits.album.trim().to_string());
+    }
+    if edits.genre.trim().is_empty() {
+        tag.remove_genre();
+    } else {
+        tag.set_genre(edits.genre.trim().to_string());
+    }
+    if edits.comment.trim().is_empty() {
+        tag.remove_comment();
+    } else {
+        tag.set_comment(edits.comment.trim().to_string());
+    }
+
+    // Album artist and composer are not in the standard Accessor set.
+    if edits.album_artist.trim().is_empty() {
+        tag.remove_key(&ItemKey::AlbumArtist);
+    } else {
+        tag.insert_text(ItemKey::AlbumArtist, edits.album_artist.trim().to_string());
+    }
+    if edits.composer.trim().is_empty() {
+        tag.remove_key(&ItemKey::Composer);
+    } else {
+        tag.insert_text(ItemKey::Composer, edits.composer.trim().to_string());
+    }
+
+    // Year.
+    if edits.year.trim().is_empty() {
+        tag.remove_year();
+    } else if let Ok(y) = edits.year.trim().parse::<u32>() {
+        tag.set_year(y);
+    }
+
+    // Track number/total.
+    if edits.track.trim().is_empty() {
+        tag.remove_track();
+        tag.remove_track_total();
+    } else if let Some((n, total)) = parse_pair(&edits.track) {
+        tag.set_track(n);
+        match total {
+            Some(t) => tag.set_track_total(t),
+            None => tag.remove_track_total(),
+        }
+    }
+
+    // Disc number/total.
+    if edits.disc.trim().is_empty() {
+        tag.remove_disk();
+        tag.remove_disk_total();
+    } else if let Some((n, total)) = parse_pair(&edits.disc) {
+        tag.set_disk(n);
+        match total {
+            Some(t) => tag.set_disk_total(t),
+            None => tag.remove_disk_total(),
+        }
+    }
+
+    tag.save_to_path(p, WriteOptions::default())
+        .map_err(|e| e.to_string())
 }
 
 /// Returns the embedded cover art as a `data:` URL (base64), if present.

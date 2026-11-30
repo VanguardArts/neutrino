@@ -33,6 +33,36 @@ export interface SpectrumFrame {
   sampleRate: number;
 }
 
+export interface TagField {
+  key: string;
+  value: string;
+  binary: boolean;
+}
+
+export interface EditableTags {
+  title: string;
+  artist: string;
+  albumArtist: string;
+  album: string;
+  genre: string;
+  year: string;
+  track: string;
+  disc: string;
+  composer: string;
+  comment: string;
+}
+
+export interface TrackMetadata {
+  format: string;
+  sampleRate: number | null;
+  bitRate: number | null;
+  bitDepth: number | null;
+  channels: number | null;
+  fileSizeBytes: number;
+  fields: TagField[];
+  editable: EditableTags;
+}
+
 export interface PersistedLibrary {
   version: number;
   folders: string[];

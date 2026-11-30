@@ -10,6 +10,7 @@ import { cn } from './lib/utils';
 import { formatTime } from './lib/format';
 import type { PlayerState, PlaybackMode, Track } from './types';
 import { Visualizer, type VisualizerStyle } from './Visualizer';
+import { MetadataEditor } from './MetadataEditor';
 import {
   getState,
   isTauri,
@@ -40,6 +41,7 @@ import {
   ShuffleIcon,
   SkipBackIcon,
   SkipForwardIcon,
+  TagIcon,
   VolumeIcon,
   VolumeMuteIcon,
   XIcon,
@@ -150,6 +152,7 @@ export default function App() {
   const [appVersion, setAppVersion] = useState('');
   const [frameView, setFrameView] = useState<FrameView>('artwork');
   const [visualizerStyle, setVisualizerStyle] = useState<VisualizerStyle>('halo');
+  const [editingTrack, setEditingTrack] = useState<Track | null>(null);
 
   // Mirrored into refs so the poll loop always reads fresh values.
   const tracksRef = useRef(tracks);
@@ -209,6 +212,21 @@ export default function App() {
       setArtwork(null);
     }
   }, []);
+
+  // Re-read a track's tags after an edit and refresh the library + now playing.
+  const handleTagsSaved = useCallback(async () => {
+    if (!editingTrack) return;
+    try {
+      const updated = await readTrack(editingTrack.path);
+      const list = sortTracks(
+        tracksRef.current.map((t) => (t.path === editingTrack.path ? updated : t)),
+      );
+      tracksRef.current = list;
+      setTracks(list);
+    } catch (e) {
+      setError(String(e));
+    }
+  }, [editingTrack]);
 
   const playIndex = useCallback(
     async (i: number) => {
@@ -933,6 +951,15 @@ export default function App() {
                   </div>
                 )}
               </div>
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => setEditingTrack(currentTrack)}
+                className="mt-3"
+              >
+                <TagIcon size={14} />
+                Edit tags
+              </Button>
             </>
           ) : (
             <Empty
@@ -1021,6 +1048,14 @@ export default function App() {
           </div>
         </div>
       </footer>
+
+      {editingTrack && (
+        <MetadataEditor
+          track={editingTrack}
+          onClose={() => setEditingTrack(null)}
+          onSaved={handleTagsSaved}
+        />
+      )}
 
       {error && (
         <div className="fixed bottom-24 left-1/2 -translate-x-1/2 rounded-md border border-destructive bg-card px-4 py-2 text-xs text-destructive-foreground shadow-lg">

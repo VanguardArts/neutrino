@@ -41,6 +41,8 @@ fn with_commands<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builde
         commands::scan_folder,
         commands::track_artwork,
         commands::read_track,
+        commands::track_metadata,
+        commands::write_track_metadata,
         commands::take_opened_files,
         commands::play,
         commands::pause,

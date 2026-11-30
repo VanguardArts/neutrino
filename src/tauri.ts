@@ -1,5 +1,5 @@
 import { invoke } from '@tauri-apps/api/core';
-import type { PlayerState, SpectrumFrame, Track } from './types';
+import type { EditableTags, PlayerState, SpectrumFrame, Track, TrackMetadata } from './types';
 
 /** True when running inside the Tauri shell (vs. plain `vite dev` in a browser). */
 export const isTauri = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
@@ -10,6 +10,14 @@ export async function scanFolder(dir: string): Promise<Track[]> {
 
 export async function trackArtwork(path: string): Promise<string | null> {
   return invoke<string | null>('track_artwork', { path });
+}
+
+export async function trackMetadata(path: string): Promise<TrackMetadata> {
+  return invoke<TrackMetadata>('track_metadata', { path });
+}
+
+export async function writeTrackMetadata(path: string, edits: EditableTags): Promise<void> {
+  return invoke<void>('write_track_metadata', { path, edits });
 }
 
 export async function readTrack(path: string): Promise<Track> {

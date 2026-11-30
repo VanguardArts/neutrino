@@ -8,7 +8,10 @@ use std::sync::Mutex;
 use tauri::State;
 
 use crate::audio::{Player, PlayerState};
-use crate::metadata::{scan_folder as scan, read_artwork, Track};
+use crate::metadata::{
+    read_artwork, read_metadata, scan_folder as scan, write_metadata, EditableTags, Track,
+    TrackMetadata,
+};
 use crate::spectrum::SpectrumFrame;
 use crate::store::StoreState;
 use crate::PendingFiles;
@@ -26,6 +29,16 @@ pub fn track_artwork(path: String) -> Result<Option<String>, String> {
 #[tauri::command]
 pub fn read_track(path: String) -> Result<Track, String> {
     Ok(crate::metadata::read_track(std::path::Path::new(&path)))
+}
+
+#[tauri::command]
+pub fn track_metadata(path: String) -> Result<TrackMetadata, String> {
+    read_metadata(&path)
+}
+
+#[tauri::command]
+pub fn write_track_metadata(path: String, edits: EditableTags) -> Result<(), String> {
+    write_metadata(&path, edits)
 }
 
 #[tauri::command]

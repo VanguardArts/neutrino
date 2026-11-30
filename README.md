@@ -35,6 +35,10 @@ Built by [Vanguard Arts Software](https://github.com/VanguardArts).
 - **Live visualizer** — three styles (Halo, Oscilloscope, Spectrum) driven by a
   native FFT spectrum pipeline, with the cover art centred in the Halo, and a
   style-selection tab system.
+- **Tag viewer & editor** — inspect every embedded tag field (frame-by-frame)
+  and edit the standard fields (title, artist, album, album artist, genre,
+  year, track, disc, composer, comment), written back natively via `lofty`
+  without re-encoding the audio.
 - **Cross-platform** — native installers for Windows, macOS (Intel + Apple
   Silicon), and Linux.
 
@@ -104,7 +108,6 @@ directly.
 
 - Gapless playback
 - Playlists
-- Tag editing
 - OS media-key integration (MPRIS / SMTC / Now Playing)
 - Equalizer (real-time DSP)
 - More formats and replay-gain
