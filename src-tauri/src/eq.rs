@@ -5,7 +5,9 @@
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
+use rodio::source::SeekError;
 use rodio::Source;
 
 /// Number of fixed bands.
@@ -203,5 +205,17 @@ impl<S: Source<Item = i16>> Source for EqualizerSource<S> {
 
     fn total_duration(&self) -> Option<std::time::Duration> {
         self.inner.total_duration()
+    }
+
+    fn try_seek(&mut self, pos: Duration) -> Result<(), SeekError> {
+        // Clear filter state so a seek doesn't ring from stale samples.
+        for ch in &mut self.states {
+            for z in ch {
+                z[0] = 0.0;
+                z[1] = 0.0;
+            }
+        }
+        self.idx = 0;
+        self.inner.try_seek(pos)
     }
 }
