@@ -18,6 +18,7 @@ import {
   scanFolder,
   seek,
   setVolume,
+  stop,
   storeGet,
   storeSet,
   takeOpenedFiles,
@@ -393,6 +394,50 @@ export default function App() {
       await playIndex(0);
     }
   };
+
+  // Fully stops playback and clears the now-playing state (nothing current).
+  const stopPlayback = async () => {
+    await stop().catch(() => {});
+    setIndex(-1);
+    setPlayer((p) => ({
+      ...p,
+      path: null,
+      positionSecs: 0,
+      durationSecs: 0,
+      paused: false,
+      playing: false,
+    }));
+    setArtwork(null);
+  };
+
+  // Keep the latest handler identities for the global keyboard shortcuts so the
+  // listener can subscribe once and always call the fresh closure.
+  const togglePlayRef = useRef(togglePlay);
+  const stopPlaybackRef = useRef(stopPlayback);
+  useEffect(() => {
+    togglePlayRef.current = togglePlay;
+    stopPlaybackRef.current = stopPlayback;
+  });
+
+  // Global transport shortcuts: Space toggles play/pause, Ctrl/Cmd+Space stops.
+  // Ignored while typing in an input (search) or contenteditable region.
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.code !== 'Space' || e.repeat) return;
+      const el = e.target as HTMLElement | null;
+      if (!el) return;
+      const tag = el.tagName.toUpperCase();
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || el.isContentEditable) return;
+      e.preventDefault();
+      if (e.ctrlKey || e.metaKey) {
+        void stopPlaybackRef.current();
+      } else {
+        void togglePlayRef.current();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
 
   const onSeek = (secs: number) => {
     setPlayer((p) => ({ ...p, positionSecs: secs }));
