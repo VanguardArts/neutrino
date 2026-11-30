@@ -62,6 +62,9 @@ const ACCENTS = {
 type Accent = keyof typeof ACCENTS;
 const ACCENT_LIST: Accent[] = ['violet', 'blue', 'cyan', 'emerald', 'rose'];
 
+// Ready-to-use seek steps (seconds) shown as quick-pick chips.
+const SEEK_PRESET_SECS = [1, 2, 3, 4, 5, 10, 15, 30];
+
 interface SavedState {
   version: number;
   folders: string[];
@@ -69,6 +72,7 @@ interface SavedState {
   volume: number;
   theme: Theme;
   accent: Accent;
+  seekStepSecs: number;
 }
 
 function sortTracks(list: Track[]): Track[] {
@@ -88,6 +92,22 @@ function mergeTracks(existing: Track[], incoming: Track[]): Track[] {
   for (const t of existing) map.set(t.path, t);
   for (const t of incoming) map.set(t.path, t);
   return sortTracks([...map.values()]);
+}
+
+// True when the user is typing in a text/select field (where global transport
+// shortcuts must not fire). Range inputs are excluded so sliders stay usable.
+function isTextEntry(el: HTMLElement | null): boolean {
+  if (!el) return false;
+  if (el.isContentEditable) return true;
+  const tag = el.tagName.toUpperCase();
+  if (tag === 'TEXTAREA' || tag === 'SELECT') return true;
+  if (tag === 'INPUT') return (el as HTMLInputElement).type.toLowerCase() !== 'range';
+  return false;
+}
+
+function formatSeekStep(secs: number): string {
+  if (secs < 1) return `${Math.round(secs * 1000)} ms`;
+  return `${secs}s`;
 }
 
 const initialPlayer: PlayerState = {
@@ -113,6 +133,7 @@ export default function App() {
   const [error, setError] = useState<string | null>(null);
   const [theme, setTheme] = useState<Theme>('dark');
   const [accent, setAccent] = useState<Accent>('violet');
+  const [seekStepSecs, setSeekStepSecs] = useState(5);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [appVersion, setAppVersion] = useState('');
 
@@ -121,6 +142,9 @@ export default function App() {
   const openedTracksRef = useRef(openedTracks);
   const indexRef = useRef(index);
   const modeRef = useRef(mode);
+  const playerRef = useRef(player);
+  const seekStepRef = useRef(seekStepSecs);
+  const seekByRef = useRef<((delta: number) => void) | null>(null);
   const anchorRef = useRef(-1);
   const loadedRef = useRef(false);
   const lastVolumeRef = useRef(0.9);
@@ -135,6 +159,12 @@ export default function App() {
   useEffect(() => {
     modeRef.current = mode;
   }, [mode]);
+  useEffect(() => {
+    playerRef.current = player;
+  }, [player]);
+  useEffect(() => {
+    seekStepRef.current = seekStepSecs;
+  }, [seekStepSecs]);
 
   // Apply theme. When "system", follow the OS preference and update live.
   useEffect(() => {
@@ -327,6 +357,11 @@ export default function App() {
           setMode(saved.mode ?? 'normal');
           setTheme(saved.theme ?? 'dark');
           setAccent(saved.accent ?? 'violet');
+          setSeekStepSecs(
+            typeof saved.seekStepSecs === 'number' && saved.seekStepSecs > 0
+              ? saved.seekStepSecs
+              : 5,
+          );
           const vol = typeof saved.volume === 'number' ? saved.volume : 0.9;
           setPlayer((p) => ({ ...p, volume: vol }));
           lastVolumeRef.current = vol > 0 ? vol : 0.9;
@@ -372,9 +407,9 @@ export default function App() {
   // Persist library settings.
   useEffect(() => {
     if (!isTauri || !loadedRef.current) return;
-    const body: SavedState = { version: 1, folders, mode, volume: player.volume, theme, accent };
+    const body: SavedState = { version: 1, folders, mode, volume: player.volume, theme, accent, seekStepSecs };
     void storeSet(COLLECTION, LIBRARY_KEY, JSON.stringify(body)).catch(() => {});
-  }, [folders, mode, player.volume, theme, accent]);
+  }, [folders, mode, player.volume, theme, accent, seekStepSecs]);
 
   const addFolder = async () => {
     if (!isTauri) return;
@@ -464,20 +499,37 @@ export default function App() {
     stopPlaybackRef.current = stopPlayback;
   });
 
-  // Global transport shortcuts: Space toggles play/pause, Ctrl/Cmd+Space stops.
-  // Ignored while typing in an input (search) or contenteditable region.
+  // Global transport shortcuts: Space toggles play/pause, Ctrl/Cmd+Space stops,
+  // Left/Right arrows seek by the configured step. Ignored while typing in text
+  // fields; the volume slider keeps its native fine-grained arrow behavior.
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.code !== 'Space' || e.repeat) return;
       const el = e.target as HTMLElement | null;
-      if (!el) return;
-      const tag = el.tagName.toUpperCase();
-      if (tag === 'INPUT' || tag === 'TEXTAREA' || el.isContentEditable) return;
-      e.preventDefault();
-      if (e.ctrlKey || e.metaKey) {
-        void stopPlaybackRef.current();
-      } else {
-        void togglePlayRef.current();
+
+      if (e.code === 'Space') {
+        if (e.repeat) return;
+        if (isTextEntry(el)) return;
+        e.preventDefault();
+        if (e.ctrlKey || e.metaKey) {
+          void stopPlaybackRef.current();
+        } else {
+          void togglePlayRef.current();
+        }
+        return;
+      }
+
+      if (e.code === 'ArrowLeft' || e.code === 'ArrowRight') {
+        if (isTextEntry(el)) return;
+        if (
+          el instanceof HTMLInputElement &&
+          el.type === 'range' &&
+          el.getAttribute('aria-label') === 'Volume'
+        ) {
+          return; // let the volume slider handle arrows natively
+        }
+        e.preventDefault();
+        const delta = seekStepRef.current * (e.code === 'ArrowLeft' ? -1 : 1);
+        seekByRef.current?.(delta);
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -507,6 +559,21 @@ export default function App() {
     setPlayer((p) => ({ ...p, positionSecs: secs }));
     void seek(secs).catch(() => {});
   };
+
+  // Relative seek used by the Left/Right arrow keys. Reads the latest position
+  // from `playerRef` (kept current synchronously) so held-key repeat works.
+  const seekBy = useCallback((delta: number) => {
+    const p = playerRef.current;
+    if (p.durationSecs <= 0) return;
+    const next = Math.min(p.durationSecs, Math.max(0, p.positionSecs + delta));
+    playerRef.current = { ...p, positionSecs: next };
+    setPlayer((s) => ({ ...s, positionSecs: next }));
+    void seek(next).catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    seekByRef.current = seekBy;
+  });
 
   const onVolume = async (vol: number) => {
     setPlayer((p) => ({ ...p, volume: vol }));
@@ -631,6 +698,33 @@ export default function App() {
                     );
                   })}
                 </div>
+              </div>
+
+              <div className="mb-3">
+                <div className="mb-2 flex items-center justify-between">
+                  <span className="caption">Seek step</span>
+                  <span className="text-xs tabular text-primary">{formatSeekStep(seekStepSecs)}</span>
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {SEEK_PRESET_SECS.map((v) => {
+                    const active = seekStepSecs === v;
+                    return (
+                      <button
+                        key={v}
+                        onClick={() => setSeekStepSecs(v)}
+                        className={cn(
+                          'rounded px-2 py-0.5 text-xs tabular transition-colors',
+                          active
+                            ? 'bg-primary text-primary-foreground'
+                            : 'bg-secondary text-muted-foreground hover:text-foreground',
+                        )}
+                      >
+                        {v}s
+                      </button>
+                    );
+                  })}
+                </div>
+                <CustomSeekInput onChange={setSeekStepSecs} />
               </div>
 
               <div className="border-t pt-3">
@@ -880,6 +974,46 @@ function Artwork({ artwork, track }: { artwork: string | null; track: Track }) {
   return (
     <div className="flex aspect-square w-full items-center justify-center rounded-md border bg-secondary">
       <MusicNoteIcon size={64} className="text-muted-foreground" />
+    </div>
+  );
+}
+
+/** Custom seek step entry: a number plus a seconds/milliseconds unit. */
+function CustomSeekInput({ onChange }: { onChange: (seconds: number) => void }) {
+  const [unit, setUnit] = useState<'s' | 'ms'>('s');
+  const [raw, setRaw] = useState('');
+
+  const submit = () => {
+    const n = Number(raw);
+    if (!raw.trim() || !Number.isFinite(n) || n <= 0) return;
+    onChange(unit === 's' ? n : n / 1000);
+    setRaw('');
+  };
+
+  return (
+    <div className="mt-2 flex items-center gap-1.5">
+      <input
+        type="number"
+        min={1}
+        value={raw}
+        onChange={(e) => setRaw(e.target.value)}
+        onBlur={submit}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') submit();
+        }}
+        placeholder="Custom…"
+        aria-label="Custom seek step"
+        className="h-7 w-20 rounded-md border border-input bg-card px-2 text-xs tabular outline-none placeholder:text-muted-foreground focus:border-ring"
+      />
+      <select
+        value={unit}
+        onChange={(e) => setUnit(e.target.value as 's' | 'ms')}
+        aria-label="Seek step unit"
+        className="h-7 rounded-md border border-input bg-card px-1 py-0 text-xs outline-none focus:border-ring"
+      >
+        <option value="s">seconds</option>
+        <option value="ms">milliseconds</option>
+      </select>
     </div>
   );
 }
