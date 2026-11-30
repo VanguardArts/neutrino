@@ -9,6 +9,7 @@ mod audio;
 mod commands;
 mod decoder;
 mod metadata;
+mod spectrum;
 mod store;
 
 use std::sync::Mutex;
@@ -48,6 +49,7 @@ fn with_commands<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builde
         commands::seek,
         commands::set_volume,
         commands::get_state,
+        commands::get_spectrum,
         commands::store_get,
         commands::store_set,
         commands::store_keys,

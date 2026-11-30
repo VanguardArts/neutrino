@@ -42,6 +42,7 @@ pub struct Player {
     _stream: OwnedStream,
     current_path: Option<PathBuf>,
     current_duration: Option<Duration>,
+    analyzer: crate::spectrum::Analyzer,
 }
 
 impl Player {
@@ -54,6 +55,7 @@ impl Player {
             _stream: OwnedStream(stream),
             current_path: None,
             current_duration: None,
+            analyzer: crate::spectrum::Analyzer::new(),
         })
     }
 
@@ -63,9 +65,14 @@ impl Player {
         let extension = Path::new(path).extension().and_then(|e| e.to_str());
         let source = crate::decoder::Decoder::new(file, extension).map_err(|e| format!("decode: {e}"))?;
         let duration = source.total_duration();
+        let sample_rate = source.sample_rate();
+
+        // Reset the visualizer and re-wrap the decoder so its samples feed it.
+        self.analyzer.reset(sample_rate);
+        let tapped = crate::spectrum::TapSource::new(source, self.analyzer.clone());
 
         self.sink.stop();
-        self.sink.append(source);
+        self.sink.append(tapped);
         self.sink.play();
 
         self.current_path = Some(PathBuf::from(path));
@@ -85,6 +92,7 @@ impl Player {
         self.sink.stop();
         self.current_path = None;
         self.current_duration = None;
+        self.analyzer.reset(0);
     }
 
     pub fn seek(&self, secs: f64) -> Result<(), String> {
@@ -96,6 +104,10 @@ impl Player {
 
     pub fn set_volume(&self, volume: f32) {
         self.sink.set_volume(volume.clamp(0.0, 1.0));
+    }
+
+    pub fn spectrum(&self) -> crate::spectrum::SpectrumFrame {
+        self.analyzer.frame()
     }
 
     pub fn state(&self) -> PlayerState {

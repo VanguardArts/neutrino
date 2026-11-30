@@ -9,6 +9,7 @@ use tauri::State;
 
 use crate::audio::{Player, PlayerState};
 use crate::metadata::{scan_folder as scan, read_artwork, Track};
+use crate::spectrum::SpectrumFrame;
 use crate::store::StoreState;
 use crate::PendingFiles;
 
@@ -76,6 +77,14 @@ pub fn get_state(player: State<'_, Mutex<Player>>) -> Result<PlayerState, String
         .lock()
         .map_err(|_| "player lock poisoned".to_string())?
         .state())
+}
+
+#[tauri::command]
+pub fn get_spectrum(player: State<'_, Mutex<Player>>) -> Result<SpectrumFrame, String> {
+    Ok(player
+        .lock()
+        .map_err(|_| "player lock poisoned".to_string())?
+        .spectrum())
 }
 
 #[tauri::command]
