@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { MouseEvent as ReactMouseEvent } from 'react';
+import { getVersion } from '@tauri-apps/api/app';
 import { listen } from '@tauri-apps/api/event';
 import { open } from '@tauri-apps/plugin-dialog';
 import { Button } from './ui/button';
@@ -34,6 +35,7 @@ import {
   RepeatIcon,
   RepeatOneIcon,
   SearchIcon,
+  SettingsIcon,
   ShuffleIcon,
   SkipBackIcon,
   SkipForwardIcon,
@@ -45,12 +47,28 @@ import {
 const COLLECTION = 'neutrino';
 const LIBRARY_KEY = 'library';
 
+type Theme = 'system' | 'dark' | 'light';
+
+// Accent palette. Each hue supplies a light-mode and dark-mode primary so the
+// filled buttons/active states keep contrast in both themes.
+const ACCENTS = {
+  violet: { light: 'oklch(0.52 0.15 284)', dark: 'oklch(0.72 0.13 284)' },
+  blue: { light: 'oklch(0.5 0.16 255)', dark: 'oklch(0.7 0.15 255)' },
+  cyan: { light: 'oklch(0.52 0.13 200)', dark: 'oklch(0.72 0.13 200)' },
+  emerald: { light: 'oklch(0.5 0.13 160)', dark: 'oklch(0.7 0.13 160)' },
+  rose: { light: 'oklch(0.52 0.18 12)', dark: 'oklch(0.7 0.16 12)' },
+} as const;
+
+type Accent = keyof typeof ACCENTS;
+const ACCENT_LIST: Accent[] = ['violet', 'blue', 'cyan', 'emerald', 'rose'];
+
 interface SavedState {
   version: number;
   folders: string[];
   mode: PlaybackMode;
   volume: number;
-  theme: 'dark' | 'light';
+  theme: Theme;
+  accent: Accent;
 }
 
 function sortTracks(list: Track[]): Track[] {
@@ -93,7 +111,10 @@ export default function App() {
   const [artwork, setArtwork] = useState<string | null>(null);
   const [scanning, setScanning] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [theme, setTheme] = useState<'dark' | 'light'>('dark');
+  const [theme, setTheme] = useState<Theme>('dark');
+  const [accent, setAccent] = useState<Accent>('violet');
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [appVersion, setAppVersion] = useState('');
 
   // Mirrored into refs so the poll loop always reads fresh values.
   const tracksRef = useRef(tracks);
@@ -103,6 +124,7 @@ export default function App() {
   const anchorRef = useRef(-1);
   const loadedRef = useRef(false);
   const lastVolumeRef = useRef(0.9);
+  const settingsRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     tracksRef.current = tracks;
@@ -114,10 +136,26 @@ export default function App() {
     modeRef.current = mode;
   }, [mode]);
 
-  // Apply theme.
+  // Apply theme. When "system", follow the OS preference and update live.
   useEffect(() => {
-    document.documentElement.classList.toggle('dark', theme === 'dark');
+    const root = document.documentElement;
+    if (theme === 'system') {
+      const mql = window.matchMedia('(prefers-color-scheme: dark)');
+      const apply = () => root.classList.toggle('dark', mql.matches);
+      apply();
+      mql.addEventListener('change', apply);
+      return () => mql.removeEventListener('change', apply);
+    }
+    root.classList.toggle('dark', theme === 'dark');
   }, [theme]);
+
+  // Apply the accent color as brand-primary CSS variables for both themes.
+  useEffect(() => {
+    const a = ACCENTS[accent];
+    const root = document.documentElement;
+    root.style.setProperty('--brand-primary-light', a.light);
+    root.style.setProperty('--brand-primary-dark', a.dark);
+  }, [accent]);
 
   const fetchArtwork = useCallback(async (path: string) => {
     try {
@@ -288,6 +326,7 @@ export default function App() {
           setFolders(saved.folders ?? []);
           setMode(saved.mode ?? 'normal');
           setTheme(saved.theme ?? 'dark');
+          setAccent(saved.accent ?? 'violet');
           const vol = typeof saved.volume === 'number' ? saved.volume : 0.9;
           setPlayer((p) => ({ ...p, volume: vol }));
           lastVolumeRef.current = vol > 0 ? vol : 0.9;
@@ -299,6 +338,12 @@ export default function App() {
         loadedRef.current = true;
       }
     })();
+  }, []);
+
+  // Read the app version for the settings "About" section.
+  useEffect(() => {
+    if (!isTauri) return;
+    getVersion().then(setAppVersion).catch(() => {});
   }, []);
 
   useEffect(() => {
@@ -327,9 +372,9 @@ export default function App() {
   // Persist library settings.
   useEffect(() => {
     if (!isTauri || !loadedRef.current) return;
-    const body: SavedState = { version: 1, folders, mode, volume: player.volume, theme };
+    const body: SavedState = { version: 1, folders, mode, volume: player.volume, theme, accent };
     void storeSet(COLLECTION, LIBRARY_KEY, JSON.stringify(body)).catch(() => {});
-  }, [folders, mode, player.volume, theme]);
+  }, [folders, mode, player.volume, theme, accent]);
 
   const addFolder = async () => {
     if (!isTauri) return;
@@ -439,6 +484,25 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, []);
 
+  // Close the settings menu on outside click or Escape.
+  useEffect(() => {
+    if (!settingsOpen) return;
+    const onDown = (e: MouseEvent) => {
+      if (settingsRef.current && !settingsRef.current.contains(e.target as Node)) {
+        setSettingsOpen(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setSettingsOpen(false);
+    };
+    document.addEventListener('mousedown', onDown);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onDown);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [settingsOpen]);
+
   const onSeek = (secs: number) => {
     setPlayer((p) => ({ ...p, positionSecs: secs }));
     void seek(secs).catch(() => {});
@@ -512,13 +576,73 @@ export default function App() {
           <FolderPlusIcon size={15} />
           <span className="hidden sm:inline">Add folder</span>
         </Button>
-        <Button
-          variant="ghost"
-          size="sm"
-          onClick={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
-        >
-          {theme === 'dark' ? 'Light' : 'Dark'}
-        </Button>
+        <div className="relative" ref={settingsRef}>
+          <Button
+            variant="ghost"
+            size="icon"
+            onClick={() => setSettingsOpen((v) => !v)}
+            title="Settings"
+            aria-label="Settings"
+            aria-expanded={settingsOpen}
+            aria-haspopup="menu"
+          >
+            <SettingsIcon size={18} />
+          </Button>
+
+          {settingsOpen && (
+            <div className="absolute right-0 top-full z-50 mt-2 w-72 rounded-lg border bg-popover p-3 text-foreground shadow-lg">
+              <div className="mb-3">
+                <div className="caption mb-2">Theme</div>
+                <div className="flex gap-1 rounded-md bg-secondary p-0.5">
+                  {(['system', 'dark', 'light'] as const).map((t) => (
+                    <button
+                      key={t}
+                      onClick={() => setTheme(t)}
+                      className={cn(
+                        'flex-1 rounded px-1 py-1 text-xs capitalize transition-colors',
+                        theme === t
+                          ? 'bg-primary text-primary-foreground'
+                          : 'text-muted-foreground hover:text-foreground',
+                      )}
+                    >
+                      {t}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="mb-3">
+                <div className="caption mb-2">Accent</div>
+                <div className="flex items-center gap-2.5">
+                  {ACCENT_LIST.map((a) => {
+                    const active = accent === a;
+                    return (
+                      <button
+                        key={a}
+                        onClick={() => setAccent(a)}
+                        title={a}
+                        aria-label={`${a} accent`}
+                        className={cn(
+                          'h-6 w-6 rounded-full transition-transform hover:scale-110',
+                          active && 'ring-2 ring-ring ring-offset-2 ring-offset-background',
+                        )}
+                        style={{ backgroundColor: ACCENTS[a].light }}
+                      />
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="border-t pt-3">
+                <div className="caption mb-1">About</div>
+                <div className="text-xs leading-relaxed text-muted-foreground">
+                  Neutrino{appVersion ? ` ${appVersion}` : ''} — a local-first music player. Your
+                  library never leaves this device.
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
       </header>
 
       {/* Body */}
