@@ -70,6 +70,22 @@ export interface EqSettings {
   enabled: boolean;
 }
 
+/** An OS media-key / media-widget control, forwarded from the backend. */
+export type MediaControlAction =
+  | { action: 'play' }
+  | { action: 'pause' }
+  | { action: 'playPause' }
+  | { action: 'stop' }
+  | { action: 'next' }
+  | { action: 'previous' }
+  | { action: 'seekTo'; secs: number }
+  | { action: 'seekBy'; secs: number }
+  | { action: 'setVolume'; volume: number }
+  | { action: 'setShuffle'; shuffle: boolean }
+  | { action: 'setRepeat'; repeat: string }
+  | { action: 'raise' }
+  | { action: 'quit' };
+
 export type ReplayGainMode = 'off' | 'track' | 'album';
 
 export interface ReplayGainSettings {

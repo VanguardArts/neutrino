@@ -48,6 +48,9 @@ Built by [Vanguard Arts Software](https://github.com/VanguardArts).
   native playback engine (no re-encode).
 - **ReplayGain** — loudness normalization from embedded track/album ReplayGain
   tags, with an optional pre-amp (Settings → Replay gain).
+- **OS media keys & Now Playing** — hardware play/pause/next/previous/stop/seek
+  keys and the OS media widget work via MPRIS (Linux), SMTC (Windows), and
+  Now Playing (macOS), showing the current title/artist/album.
 - **Cross-platform** — native installers for Windows, macOS (Intel + Apple
   Silicon), and Linux.
 
@@ -115,7 +118,6 @@ directly.
 
 ## 🗺️ Roadmap
 
-- OS media-key integration (MPRIS / SMTC / Now Playing)
 - More formats (e.g. additional codec support)
 
 ## 📜 License

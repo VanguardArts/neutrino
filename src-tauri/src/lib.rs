@@ -9,6 +9,7 @@ mod audio;
 mod commands;
 mod decoder;
 mod eq;
+mod media;
 mod metadata;
 mod playlist;
 mod spectrum;
@@ -59,6 +60,7 @@ fn with_commands<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builde
         commands::get_eq,
         commands::set_replay_gain,
         commands::get_replay_gain,
+        commands::set_mode,
         commands::store_get,
         commands::store_set,
         commands::store_keys,
@@ -120,6 +122,9 @@ pub fn run() {
                 .filter(|a| is_audio_arg(a))
                 .collect();
             app.manage(PendingFiles(Mutex::new(pending)));
+
+            // OS media keys + Now Playing (MPRIS / SMTC / Now Playing).
+            crate::media::init(app.handle());
             Ok(())
         })
         .build(tauri::generate_context!())

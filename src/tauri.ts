@@ -87,6 +87,10 @@ export async function setReplayGain(mode: ReplayGainMode, preampDb: number): Pro
   return invoke<void>('set_replay_gain', { mode, preampDb });
 }
 
+export async function setMode(mode: string): Promise<void> {
+  return invoke<void>('set_mode', { mode });
+}
+
 export async function getReplayGain(): Promise<ReplayGainSettings> {
   return invoke<ReplayGainSettings>('get_replay_gain');
 }

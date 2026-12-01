@@ -2,13 +2,14 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { MouseEvent as ReactMouseEvent } from 'react';
 import { getVersion } from '@tauri-apps/api/app';
 import { listen } from '@tauri-apps/api/event';
+import { getCurrentWindow } from '@tauri-apps/api/window';
 import { open } from '@tauri-apps/plugin-dialog';
 import { Button } from './ui/button';
 import { Slider } from './ui/slider';
 import { Empty } from './ui/empty';
 import { cn } from './lib/utils';
 import { formatTime } from './lib/format';
-import type { PlayerState, PlaybackMode, Playlist, PlaylistInfo, ReplayGainMode, Track } from './types';
+import type { MediaControlAction, PlayerState, PlaybackMode, Playlist, PlaylistInfo, ReplayGainMode, Track } from './types';
 import { Visualizer, type VisualizerStyle } from './Visualizer';
 import { MetadataEditor } from './MetadataEditor';
 import { Equalizer } from './Equalizer';
@@ -27,6 +28,7 @@ import {
   scanFolder,
   seek,
   setEq,
+  setMode as syncMode,
   setPlaylistTracks,
   setReplayGain,
   setVolume,
@@ -543,6 +545,13 @@ export default function App() {
     void storeSet(COLLECTION, LIBRARY_KEY, JSON.stringify(body)).catch(() => {});
   }, [folders, mode, player.volume, theme, accent, seekStepSecs, eqGains, eqEnabled, replayGainMode, replayGainPreamp]);
 
+  // Keep the backend aware of the playback mode so the OS widget can reflect
+  // shuffle/repeat (and so OS media keys can set them).
+  useEffect(() => {
+    if (!isTauri) return;
+    void syncMode(mode).catch(() => {});
+  }, [mode]);
+
   const addFolder = async () => {
     if (!isTauri) return;
     try {
@@ -800,6 +809,89 @@ export default function App() {
     const order: PlaybackMode[] = ['normal', 'shuffle', 'repeat', 'repeat-one'];
     setMode(order[(order.indexOf(mode) + 1) % order.length]);
   };
+
+  // Dispatch an OS media-key / media-widget control to the existing handlers.
+  // Defined as a plain closure (not `useCallback`) so it always captures fresh
+  // state; it is handed to the event listener through a ref updated each render.
+  const handleMediaControl = (msg: MediaControlAction) => {
+    switch (msg.action) {
+      case 'play': {
+        const p = playerRef.current;
+        if (p.paused && indexRef.current >= 0) {
+          setPlayer((s) => ({ ...s, paused: false, playing: true }));
+          void resume().catch(() => {});
+        } else if (!p.playing) {
+          const list = activePlaylist ? activePlaylist.tracks : tracks;
+          if (list.length) {
+            queueRef.current = list;
+            void playIndex(0);
+          }
+        }
+        break;
+      }
+      case 'pause':
+        if (playerRef.current.playing) {
+          setPlayer((s) => ({ ...s, paused: true, playing: false }));
+          void pause().catch(() => {});
+        }
+        break;
+      case 'playPause':
+        togglePlayRef.current?.();
+        break;
+      case 'stop':
+        stopPlaybackRef.current?.();
+        break;
+      case 'next':
+        next();
+        break;
+      case 'previous':
+        prev();
+        break;
+      case 'seekTo':
+        onSeek(msg.secs);
+        break;
+      case 'seekBy':
+        seekBy(msg.secs);
+        break;
+      case 'setVolume':
+        void onVolume(msg.volume);
+        break;
+      case 'setShuffle':
+        setMode(msg.shuffle ? 'shuffle' : 'normal');
+        break;
+      case 'setRepeat':
+        setMode(msg.repeat === 'one' ? 'repeat-one' : msg.repeat === 'all' ? 'repeat' : 'normal');
+        break;
+      case 'raise':
+        void getCurrentWindow().setFocus().catch(() => {});
+        break;
+      case 'quit':
+        break;
+    }
+  };
+
+  // Route OS media controls (from the Rust side) to the handler above.
+  const mediaHandlerRef = useRef(handleMediaControl);
+  useEffect(() => {
+    mediaHandlerRef.current = handleMediaControl;
+  });
+  useEffect(() => {
+    if (!isTauri) return;
+    let unlisten: (() => void) | undefined;
+    let active = true;
+    listen<MediaControlAction>('media-control', (event) => {
+      mediaHandlerRef.current(event.payload);
+    })
+      .then((fn) => {
+        if (active) unlisten = fn;
+        else fn();
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+      unlisten?.();
+    };
+  }, []);
 
   const visible = useMemo(() => {
     const q = search.trim().toLowerCase();

@@ -13,6 +13,7 @@ use crate::metadata::{
     TrackMetadata,
 };
 use crate::eq::EqSettings;
+use crate::media::PlaybackMode as MediaPlaybackMode;
 
 #[derive(Debug, Clone, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -168,6 +169,13 @@ pub fn get_replay_gain(player: State<'_, Mutex<Player>>) -> Result<ReplayGainSet
         .map_err(|_| "player lock poisoned".to_string())?
         .replay_gain();
     Ok(ReplayGainSettings { mode: mode.as_str().to_string(), preamp_db })
+}
+
+#[tauri::command]
+pub fn set_mode(state: State<'_, Mutex<MediaPlaybackMode>>, mode: String) -> Result<(), String> {
+    let mut guard = state.lock().map_err(|_| "mode lock poisoned".to_string())?;
+    *guard = MediaPlaybackMode::from_str(&mode);
+    Ok(())
 }
 
 #[tauri::command]
