@@ -1,19 +1,29 @@
-//! Direct `symphonia` audio decoder producing `i16` samples.
+//! Audio decoding for playback, producing interleaved `i16` samples.
 //!
-//! This replaces `rodio::Decoder` for playback. `rodio` 0.19 has a bug where its
-//! internal `ReadSeekSource` hardcodes `MediaSource::byte_len() == None`, which
-//! makes the MP4/M4A demuxer hit a `SeekError` while locating the `moov` atom
-//! (those files need a seekable, length-known stream). `SymphoniaDecoder::new`
-//! then hits `unreachable!()` and panics.
+//! Most formats are decoded by `symphonia` directly (through
+//! [`SymphoniaDecoder`]). Three formats Symphonia 0.5 does not implement are
+//! decoded to in-memory PCM via dedicated pure-Rust crates and wrapped in a
+//! [`Decoder::Pcm`] variant backed by `rodio`'s `SamplesBuffer`:
 //!
-//! We build the `MediaSourceStream` from a `std::fs::File` directly (for which
-//! `symphonia` already implements `MediaSource` with a correct `byte_len`), so
-//! AAC/M4A seek correctly and every SeekError surfaces as a clean `Result`
-//! instead of a panic.
+//! - **Opus** (`.opus`) via `opus-pure`
+//! - **WavPack** (`.wv`) via `wavicle`
+//! - **Monkey's Audio** (`.ape`) via `ape-decoder`
+//!
+//! The `symphonia` path replaces `rodio::Decoder` for playback. `rodio` 0.19
+//! has a bug where its internal `ReadSeekSource` hardcodes
+//! `MediaSource::byte_len() == None`, which makes the MP4/M4A demuxer hit a
+//! `SeekError` while locating the `moov` atom (those files need a seekable,
+//! length-known stream). `SymphoniaDecoder::new` then hits `unreachable!()` and
+//! panics. We build the `MediaSourceStream` from a `std::fs::File` directly
+//! (for which `symphonia` already implements `MediaSource` with a correct
+//! `byte_len`), so AAC/M4A seek correctly and every SeekError surfaces as a
+//! clean `Result` instead of a panic.
 
 use std::fs::File;
+use std::path::Path;
 use std::time::Duration;
 
+use rodio::buffer::SamplesBuffer;
 use rodio::source::SeekError;
 use rodio::Source;
 use symphonia::core::audio::{AudioBufferRef, SampleBuffer, SignalSpec};
@@ -31,8 +41,93 @@ use symphonia::default::{get_codecs, get_probe};
 /// Decoder errors are not fatal; retry on the next packet up to this many times.
 const MAX_DECODE_RETRIES: usize = 3;
 
+/// The single decoder type used across playback, dispatch-capable so each file
+/// can select the right backend (symphonia vs. in-memory PCM decoders).
+pub enum Decoder {
+    Symphonia(SymphoniaDecoder),
+    Pcm(SamplesBuffer<i16>),
+}
+
+impl Decoder {
+    /// Opens `path` and prepares it for decoding, choosing the decoder by file
+    /// extension: `.opus`, `.wv`, and `.ape` use their dedicated backends;
+    /// everything else goes through symphonia.
+    pub fn new(path: &str) -> Result<Self, String> {
+        let extension = Path::new(path)
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(|s| s.to_ascii_lowercase());
+
+        match extension.as_deref() {
+            Some("opus") => decode_opus(path)
+                .map(|(samples, channels, sample_rate)| {
+                    Decoder::Pcm(SamplesBuffer::new(channels, sample_rate, samples))
+                }),
+            Some("wv") => decode_wavpack(path)
+                .map(|(samples, channels, sample_rate)| {
+                    Decoder::Pcm(SamplesBuffer::new(channels, sample_rate, samples))
+                }),
+            Some("ape") => decode_ape(path).map(|(samples, channels, sample_rate)| {
+                Decoder::Pcm(SamplesBuffer::new(channels, sample_rate, samples))
+            }),
+            _ => {
+                let file = File::open(path).map_err(|e| format!("open file: {e}"))?;
+                SymphoniaDecoder::new(file, extension.as_deref()).map(Decoder::Symphonia)
+            }
+        }
+    }
+}
+
+impl Iterator for Decoder {
+    type Item = i16;
+
+    fn next(&mut self) -> Option<i16> {
+        match self {
+            Decoder::Symphonia(d) => d.next(),
+            Decoder::Pcm(d) => d.next(),
+        }
+    }
+}
+
+impl Source for Decoder {
+    fn current_frame_len(&self) -> Option<usize> {
+        match self {
+            Decoder::Symphonia(d) => d.current_frame_len(),
+            Decoder::Pcm(d) => d.current_frame_len(),
+        }
+    }
+
+    fn channels(&self) -> u16 {
+        match self {
+            Decoder::Symphonia(d) => d.channels(),
+            Decoder::Pcm(d) => d.channels(),
+        }
+    }
+
+    fn sample_rate(&self) -> u32 {
+        match self {
+            Decoder::Symphonia(d) => d.sample_rate(),
+            Decoder::Pcm(d) => d.sample_rate(),
+        }
+    }
+
+    fn total_duration(&self) -> Option<Duration> {
+        match self {
+            Decoder::Symphonia(d) => d.total_duration(),
+            Decoder::Pcm(d) => d.total_duration(),
+        }
+    }
+
+    fn try_seek(&mut self, pos: Duration) -> Result<(), SeekError> {
+        match self {
+            Decoder::Symphonia(d) => d.try_seek(pos),
+            Decoder::Pcm(d) => d.try_seek(pos),
+        }
+    }
+}
+
 /// Decodes a single audio file (any format `symphonia` understands) into `i16`.
-pub struct Decoder {
+pub struct SymphoniaDecoder {
     decoder: Box<dyn CodecDecoder>,
     current_frame_offset: usize,
     format: Box<dyn FormatReader>,
@@ -53,7 +148,7 @@ impl std::fmt::Display for SeekFail {
 
 impl std::error::Error for SeekFail {}
 
-impl Decoder {
+impl SymphoniaDecoder {
     /// Opens `file` and prepares to decode it. `extension` is an optional file
     /// extension hint (e.g. `"m4a"`, `"mp3"`) that helps format probing.
     pub fn new(file: File, extension: Option<&str>) -> Result<Self, String> {
@@ -178,7 +273,7 @@ fn skip_back_a_tiny_bit(Time { mut seconds, mut frac }: Time) -> Time {
     Time { seconds, frac }
 }
 
-impl Source for Decoder {
+impl Source for SymphoniaDecoder {
     #[inline]
     fn current_frame_len(&self) -> Option<usize> {
         Some(self.buffer.samples().len())
@@ -227,7 +322,7 @@ impl Source for Decoder {
     }
 }
 
-impl Iterator for Decoder {
+impl Iterator for SymphoniaDecoder {
     type Item = i16;
 
     #[inline]
@@ -252,4 +347,169 @@ impl Iterator for Decoder {
 
         Some(sample)
     }
+}
+
+/// Decodes a `.opus` (Ogg Opus) file to interleaved `i16` PCM.
+fn decode_opus(path: &str) -> Result<(Vec<i16>, u16, u32), String> {
+    use opus_pure::{OggOpusReader, Trim, MAX_PACKET_SAMPLES};
+
+    let file = File::open(path).map_err(|e| format!("open file: {e}"))?;
+    let mut reader = OggOpusReader::new(std::io::BufReader::new(file))
+        .map_err(|e| format!("parse opus: {e}"))?;
+    let head = reader.head().clone();
+    let channels = head.channel_count as usize;
+
+    // Opus decodes to 8/12/16/24/48 kHz only; fall back to 48 kHz otherwise.
+    let requested = head.input_sample_rate as i32;
+    let rate = match requested {
+        8_000 | 12_000 | 16_000 | 24_000 | 48_000 => requested,
+        _ => 48_000,
+    };
+
+    // Only mapping family 0 (mono/stereo) is handled; surround needs an
+    // OpusMSDecoder which this backend does not wire up.
+    let mut decoder = head
+        .decoder(rate)
+        .map_err(|e| format!("opus decoder: {e}"))?;
+    let mut trim = Trim::new(&head, rate, channels).map_err(|e| format!("opus trim: {e}"))?;
+
+    // Sized for the longest packet Opus allows; `decode_s16` returns how many
+    // samples were actually produced.
+    let mut block = vec![0i16; MAX_PACKET_SAMPLES * channels];
+    let mut samples = Vec::new();
+
+    for packet in reader.packets() {
+        let packet = packet.map_err(|e| format!("opus packet: {e}"))?;
+        let n = decoder
+            .decode_s16(&packet.data, MAX_PACKET_SAMPLES, &mut block)
+            .map_err(|e| format!("opus decode: {e}"))?;
+        samples.extend_from_slice(trim.keep(&packet, &block[..n * channels]));
+    }
+
+    Ok((samples, channels as u16, rate as u32))
+}
+
+/// Decodes a `.wv` (WavPack) file to interleaved `i16` PCM.
+fn decode_wavpack(path: &str) -> Result<(Vec<i16>, u16, u32), String> {
+    let bytes = std::fs::read(path).map_err(|e| format!("read file: {e}"))?;
+    let audio = wavpack_audio(&bytes);
+    let stream = wavicle::decode_stream(audio).map_err(|e| format!("wavpack decode: {e}"))?;
+
+    let channels = stream.channels as u16;
+    let sample_rate = stream.sample_rate;
+
+    // Integer WavPack arrives as i32 widened to `bits_per_sample`; float
+    // WavPack stores raw IEEE-754 bit patterns in each i32 (see wavicle's
+    // `float_values`). Convert both to the 16-bit playback pipeline.
+    let samples: Vec<i16> = if stream.is_float {
+        stream
+            .samples
+            .iter()
+            .map(|&s| (f32::from_bits(s as u32) * 32767.0).round().clamp(-32768.0, 32767.0) as i16)
+            .collect()
+    } else {
+        let shift = stream.bits_per_sample.saturating_sub(16);
+        stream
+            .samples
+            .iter()
+            .map(|&s| (s >> shift) as i16)
+            .collect()
+    };
+
+    Ok((samples, channels, sample_rate))
+}
+
+/// Strips optional metadata (a leading tag, or a trailing APEv2 tag) from a
+/// WavPack byte stream so only the `wvpk` audio blocks remain. `wavicle`'s
+/// block iterator is strict and rejects anything before or after the blocks.
+fn wavpack_audio(bytes: &[u8]) -> &[u8] {
+    // Audio begins at the first `wvpk` block magic (some files prepend a tag).
+    let start = bytes.windows(4).position(|w| w == b"wvpk").unwrap_or(0);
+    let rest = &bytes[start..];
+
+    // A trailing APEv2 tag is `APETAGEX`-prefixed (header + footer); cut it off.
+    let end = rest
+        .windows(8)
+        .position(|w| w == b"APETAGEX")
+        .unwrap_or(rest.len());
+
+    &rest[..end]
+}
+
+/// Decodes a `.ape` (Monkey's Audio) file to interleaved `i16` PCM.
+fn decode_ape(path: &str) -> Result<(Vec<i16>, u16, u32), String> {
+    let file = File::open(path).map_err(|e| format!("open file: {e}"))?;
+    let mut decoder = ape_decoder::ApeDecoder::new(std::io::BufReader::new(file))
+        .map_err(|e| format!("parse ape: {e}"))?;
+
+    let info = decoder.info().clone();
+    let channels = info.channels;
+    let sample_rate = info.sample_rate;
+
+    if info.is_floating_point {
+        return Err("floating-point APE is not supported".to_string());
+    }
+
+    let pcm = decoder.decode_all().map_err(|e| format!("ape decode: {e}"))?;
+    let samples = ape_pcm_to_i16(&pcm, info.bits_per_sample, info.is_signed_8bit)?;
+
+    Ok((samples, channels, sample_rate))
+}
+
+/// Converts raw APE PCM bytes (little-endian, interleaved) to `i16`.
+fn ape_pcm_to_i16(
+    data: &[u8],
+    bits_per_sample: u16,
+    is_signed_8bit: bool,
+) -> Result<Vec<i16>, String> {
+    let bps = (bits_per_sample / 8) as usize;
+    if bps == 0 || data.len() % bps != 0 {
+        return Err(format!(
+            "malformed APE PCM (bits={bits_per_sample}, len={})",
+            data.len()
+        ));
+    }
+
+    let n = data.len() / bps;
+    let mut out = Vec::with_capacity(n);
+
+    match bits_per_sample {
+        8 => {
+            for i in 0..n {
+                let b = data[i];
+                let v = if is_signed_8bit {
+                    (b as i8) as i16
+                } else {
+                    b as i16 - 128
+                };
+                out.push(v.wrapping_mul(256));
+            }
+        }
+        16 => {
+            for i in 0..n {
+                let b = &data[i * 2..i * 2 + 2];
+                out.push(i16::from_le_bytes([b[0], b[1]]));
+            }
+        }
+        24 => {
+            for i in 0..n {
+                let b = &data[i * 3..i * 3 + 3];
+                let mut v = (b[0] as i32) | ((b[1] as i32) << 8) | ((b[2] as i32) << 16);
+                if v & 0x80_0000 != 0 {
+                    v |= !0xff_ffff; // sign-extend 24-bit → 32-bit
+                }
+                out.push((v >> 8) as i16);
+            }
+        }
+        32 => {
+            for i in 0..n {
+                let b = &data[i * 4..i * 4 + 4];
+                let v = i32::from_le_bytes([b[0], b[1], b[2], b[3]]);
+                out.push((v >> 16) as i16);
+            }
+        }
+        other => return Err(format!("unsupported APE bit depth {other}")),
+    }
+
+    Ok(out)
 }

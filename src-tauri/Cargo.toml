@@ -1,6 +1,6 @@
 [package]
 name = "neutrino"
-version = "0.2.0"
+version = "0.3.0"
 description = "Neutrino — a beautiful, local-first, cross-platform music player."
 authors = ["Vanguard Arts SRL"]
 edition = "2021"
@@ -34,6 +34,11 @@ lofty = "0.22"
 base64 = "0.22"
 rustfft = "6"
 playwire = "2"
+
+# Additional pure-Rust decoders for formats Symphonia 0.5 does not support.
+opus-pure = "0.2"            # Opus (Ogg Opus, RFC 6716/7845)
+wavicle = { version = "0.2", default-features = false, features = ["decode"] }  # WavPack
+ape-decoder = "0.3"          # Monkey's Audio (APE)
 
 [profile.release]
 codegen-units = 1

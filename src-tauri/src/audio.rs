@@ -4,8 +4,7 @@
 //! via `cpal` — WASAPI on Windows, CoreAudio on macOS, and ALSA (through
 //! PipeWire/PulseAudio) on Linux. No external binaries are spawned.
 
-use std::fs::File;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::time::Duration;
 
 use rodio::source::SeekError;
@@ -164,11 +163,10 @@ impl Player {
         &self,
         path: &str,
     ) -> Result<(TrackSource, Option<Duration>, u32), String> {
-        let file = File::open(path).map_err(|e| format!("open file: {e}"))?;
-        // Direct symphonia decoder; the extension hint helps probe MP4/M4A.
-        let extension = Path::new(path).extension().and_then(|e| e.to_str());
+        // Decoder dispatch is by extension: symphonia for the bulk of formats,
+        // dedicated pure-Rust backends for Opus/WavPack/APE.
         let source =
-            crate::decoder::Decoder::new(file, extension).map_err(|e| format!("decode: {e}"))?;
+            crate::decoder::Decoder::new(path).map_err(|e| format!("decode: {e}"))?;
         let duration = source.total_duration();
         let sample_rate = source.sample_rate();
 

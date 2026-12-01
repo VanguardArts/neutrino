@@ -22,9 +22,10 @@ Built by [Vanguard Arts Software](https://github.com/VanguardArts).
 
 ## ✨ Features
 
-- **Plays the formats you already have** — MP3 (MP1/MP2), FLAC, OGG/Vorbis, AAC/M4A,
-  ALAC, WAV, AIFF, CAF, and Matroska (MKV), decoded in pure Rust (via
-  [Symphonia](https://github.com/pdeljanov/Symphonia)).
+- **Plays the formats you already have** — MP3 (MP1/MP2), FLAC, OGG/Vorbis, Opus,
+  AAC/M4A, ALAC, WAV, AIFF, CAF, WavPack, Monkey's Audio (APE), and Matroska
+  (MKV), all decoded in pure Rust ([Symphonia](https://github.com/pdeljanov/Symphonia),
+  `opus-pure`, `wavicle`, `ape-decoder`; no FFmpeg or system codecs required).
 - **Folder-based library** — add one or more folders and Neutrino scans them
   recursively for audio, reads tags and embedded cover art, and keeps the
   library in a local SQLite store.
@@ -55,6 +56,12 @@ Built by [Vanguard Arts Software](https://github.com/VanguardArts).
   artwork.
 - **Cross-platform** — native installers for Windows, macOS (Intel + Apple
   Silicon), and Linux.
+
+> **Format notes:** Opus and WavPack are fully supported. Monkey's Audio (APE)
+> is decoded for files produced by Monkey's Audio **3.99+** (format version
+> 3990), which covers the vast majority of APE files in circulation; older
+> 3.95–3.98 files are not yet decodable. Opus playback is mono/stereo (surround
+> mapping families are not yet supported).
 
 ## 🖥️ Screenshots
 
