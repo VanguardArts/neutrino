@@ -112,7 +112,7 @@ pub fn run() {
             app.manage(Mutex::new(player));
 
             let data_dir = app.path().app_data_dir().map_err(std::io::Error::other)?;
-            app.manage(StoreState::new(data_dir));
+            app.manage(StoreState::new(data_dir.clone()));
 
             // Cold-start: files passed on the command line (double-clicking a
             // file when Neutrino is the default handler). The frontend drains
@@ -124,7 +124,7 @@ pub fn run() {
             app.manage(PendingFiles(Mutex::new(pending)));
 
             // OS media keys + Now Playing (MPRIS / SMTC / Now Playing).
-            crate::media::init(app.handle());
+            crate::media::init(app.handle(), data_dir);
             Ok(())
         })
         .build(tauri::generate_context!())

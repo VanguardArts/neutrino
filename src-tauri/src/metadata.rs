@@ -367,8 +367,8 @@ pub fn write_metadata(path: &str, edits: EditableTags) -> Result<(), String> {
         .map_err(|e| e.to_string())
 }
 
-/// Returns the embedded cover art as a `data:` URL (base64), if present.
-pub fn read_artwork(path: &str) -> Result<Option<String>, String> {
+/// Extracts the embedded cover art as raw bytes plus a file extension.
+fn embedded_artwork(path: &str) -> Result<Option<(Vec<u8>, &'static str)>, String> {
     let tagged = lofty::read_from_path(path).map_err(|e| e.to_string())?;
     let tag = match tagged.primary_tag().or_else(|| tagged.first_tag()) {
         Some(t) => t,
@@ -381,13 +381,32 @@ pub fn read_artwork(path: &str) -> Result<Option<String>, String> {
         .or_else(|| pictures.first());
 
     let Some(picture) = picture else { return Ok(None) };
-    let data = picture.data();
+    let data = picture.data().to_vec();
     if data.is_empty() {
         return Ok(None);
     }
-    let mime = mime_from_bytes(data);
-    let encoded = STANDARD.encode(data);
+    let ext = match mime_from_bytes(&data) {
+        "image/png" => "png",
+        "image/gif" => "gif",
+        _ => "jpg",
+    };
+    Ok(Some((data, ext)))
+}
+
+/// Returns the embedded cover art as a `data:` URL (base64), if present.
+pub fn read_artwork(path: &str) -> Result<Option<String>, String> {
+    let Some((data, _)) = embedded_artwork(path)? else {
+        return Ok(None);
+    };
+    let mime = mime_from_bytes(&data);
+    let encoded = STANDARD.encode(&data);
     Ok(Some(format!("data:{mime};base64,{encoded}")))
+}
+
+/// Returns the embedded cover art as raw bytes plus a file extension, if
+/// present. Used to materialize artwork for the OS media widget.
+pub fn read_artwork_bytes(path: &str) -> Result<Option<(Vec<u8>, &'static str)>, String> {
+    embedded_artwork(path)
 }
 
 fn mime_from_bytes(data: &[u8]) -> &'static str {

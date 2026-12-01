@@ -10,6 +10,7 @@
 //!
 //! `MediaControls` is `Send` but not `Sync`, so it is stored behind a `Mutex`.
 
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::Duration;
 
@@ -87,7 +88,7 @@ fn map_event(event: Event) -> Option<MediaControl> {
 /// Registers with the platform media service and starts publishing. Called once
 /// from the Tauri `setup` hook. Failure (no D-Bus session, no WinRT, …) is
 /// non-fatal: Neutrino simply runs without OS media controls.
-pub fn init(app: &AppHandle) {
+pub fn init(app: &AppHandle, data_dir: PathBuf) {
     #[allow(unused_mut)] // only mutated on Windows (to attach SMTC to a window)
     let mut config = PlayerConfig::new("Neutrino")
         .desktop_entry("neutrino") // must match the installed .desktop basename (Linux)
@@ -115,7 +116,7 @@ pub fn init(app: &AppHandle) {
     match controls {
         Ok(controls) => {
             app.manage(Mutex::new(controls));
-            spawn_publisher(app.clone());
+            spawn_publisher(app.clone(), data_dir);
         }
         Err(e) => {
             eprintln!("[neutrino] OS media controls unavailable: {e}");
@@ -129,6 +130,7 @@ struct CachedMeta {
     title: String,
     artist: String,
     album: String,
+    artwork_url: String,
 }
 
 /// Turn a local path into an MPRIS-safe track id (ASCII letters/digits + `_`).
@@ -143,7 +145,30 @@ fn track_id(path: &str) -> String {
     out
 }
 
-fn spawn_publisher(app: AppHandle) {
+/// Deterministic FNV-1a hash of a path, used as the artwork cache filename.
+fn art_hash(path: &str) -> String {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in path.as_bytes() {
+        h ^= *b as u64;
+        h = h.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    format!("{h:016x}")
+}
+
+/// Extracts embedded cover art to a file in `<data_dir>/artwork` and returns a
+/// `file://` URL the OS media widget can fetch. `None` when there is no art.
+fn cache_artwork(data_dir: &Path, path: &str) -> Option<String> {
+    let (data, ext) = crate::metadata::read_artwork_bytes(path).ok().flatten()?;
+    let dir = data_dir.join("artwork");
+    std::fs::create_dir_all(&dir).ok()?;
+    let file = dir.join(format!("{}.{}", art_hash(path), ext));
+    if !file.exists() {
+        std::fs::write(&file, &data).ok()?;
+    }
+    Some(format!("file://{}", file.to_string_lossy()))
+}
+
+fn spawn_publisher(app: AppHandle, data_dir: PathBuf) {
     std::thread::spawn(move || {
         let mut last_path: Option<String> = None;
         let mut cached: Option<CachedMeta> = None;
@@ -172,11 +197,12 @@ fn spawn_publisher(app: AppHandle) {
             // Refresh tags only when the audible track changes.
             if path.as_deref() != last_path.as_deref() {
                 cached = path.as_deref().map(|p| {
-                    let t = crate::metadata::read_track(std::path::Path::new(p));
+                    let t = crate::metadata::read_track(Path::new(p));
                     CachedMeta {
                         title: t.title,
                         artist: t.artist.unwrap_or_default(),
                         album: t.album.unwrap_or_default(),
+                        artwork_url: cache_artwork(&data_dir, p).unwrap_or_default(),
                     }
                 });
                 last_path = path.clone();
@@ -197,7 +223,7 @@ fn spawn_publisher(app: AppHandle) {
                         })
                         .unwrap_or_default(),
                     album: meta.map(|m| m.album.clone()).unwrap_or_default(),
-                    artwork_url: String::new(),
+                    artwork_url: meta.map(|m| m.artwork_url.clone()).unwrap_or_default(),
                     url: format!("file://{p}"),
                 }
             });
