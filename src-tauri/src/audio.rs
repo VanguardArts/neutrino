@@ -35,6 +35,9 @@ pub struct PlayerState {
     pub paused: bool,
     pub playing: bool,
     pub volume: f32,
+    /// Number of sources queued in the sink *after* the currently-playing one
+    /// (0 when nothing is prerolled for gapless playback).
+    pub queue_depth: usize,
 }
 
 /// How ReplayGain is applied to playback. `Off` ignores the tags entirely;
@@ -115,12 +118,21 @@ impl<S: Source<Item = i16>> Source for GainSource<S> {
     }
 }
 
+/// The fully-wrapped source chain appended to the sink: decoder → spectrum tap
+/// → equalizer → replay-gain. Kept as a concrete type so it can be appended
+/// directly (rodio's `Source` is `Sized`, so it cannot be boxed as a trait
+/// object and still satisfy `Sink::append`).
+type TrackSource = GainSource<crate::eq::EqualizerSource<crate::spectrum::TapSource<crate::decoder::Decoder>>>;
+
 pub struct Player {
     sink: Sink,
     // `_stream` must stay alive for the audio device to keep producing sound.
     _stream: OwnedStream,
-    current_path: Option<PathBuf>,
-    current_duration: Option<Duration>,
+    // Sources appended to the sink, in play order, and their known durations.
+    // We can derive which source is currently audible from `sink.len()`
+    // (`queue.len() - sink.len()`), which is what drives gapless reporting.
+    queue: Vec<PathBuf>,
+    queue_durations: Vec<Option<Duration>>,
     analyzer: crate::spectrum::Analyzer,
     eq: crate::eq::EqState,
     replay_gain_mode: ReplayGainMode,
@@ -135,8 +147,8 @@ impl Player {
         Ok(Self {
             sink,
             _stream: OwnedStream(stream),
-            current_path: None,
-            current_duration: None,
+            queue: Vec::new(),
+            queue_durations: Vec::new(),
             analyzer: crate::spectrum::Analyzer::new(),
             eq: crate::eq::EqState::new(),
             replay_gain_mode: ReplayGainMode::Off,
@@ -144,16 +156,22 @@ impl Player {
         })
     }
 
-    pub fn play(&mut self, path: &str) -> Result<(), String> {
+    /// Builds the full, ready-to-append source chain for one file, along with
+    /// its known duration and sample rate. Does *not* touch the sink or the
+    /// analyzer, so it is safe to call for a prerolled next track while another
+    /// still plays.
+    fn build_source(
+        &self,
+        path: &str,
+    ) -> Result<(TrackSource, Option<Duration>, u32), String> {
         let file = File::open(path).map_err(|e| format!("open file: {e}"))?;
         // Direct symphonia decoder; the extension hint helps probe MP4/M4A.
         let extension = Path::new(path).extension().and_then(|e| e.to_str());
-        let source = crate::decoder::Decoder::new(file, extension).map_err(|e| format!("decode: {e}"))?;
+        let source =
+            crate::decoder::Decoder::new(file, extension).map_err(|e| format!("decode: {e}"))?;
         let duration = source.total_duration();
         let sample_rate = source.sample_rate();
 
-        // Reset the visualizer and re-wrap the decoder so its samples feed it.
-        self.analyzer.reset(sample_rate);
         let tapped = crate::spectrum::TapSource::new(source, self.analyzer.clone());
         let eq = crate::eq::EqualizerSource::new(tapped, self.eq.gains_arc(), self.eq.enabled_arc());
 
@@ -172,12 +190,34 @@ impl Player {
         };
         let gain = GainSource::new(eq, factor);
 
-        self.sink.stop();
-        self.sink.append(gain);
-        self.sink.play();
+        Ok((gain, duration, sample_rate))
+    }
 
-        self.current_path = Some(PathBuf::from(path));
-        self.current_duration = duration;
+    /// Starts fresh playback of a single track, emptying anything previously
+    /// queued.
+    pub fn play(&mut self, path: &str) -> Result<(), String> {
+        let (source, duration, sample_rate) = self.build_source(path)?;
+
+        self.analyzer.reset(sample_rate);
+        self.sink.stop();
+        self.queue.clear();
+        self.queue_durations.clear();
+        self.queue.push(PathBuf::from(path));
+        self.queue_durations.push(duration);
+        self.sink.append(source);
+        self.sink.play();
+        Ok(())
+    }
+
+    /// Appends the next track to the sink *without* stopping the current one,
+    /// so it begins the instant the current track ends (gapless playback). The
+    /// frontend keeps one track prerolled ahead by calling this whenever the
+    /// sink's queue depth drops below one.
+    pub fn enqueue_next(&mut self, path: &str) -> Result<(), String> {
+        let (source, duration, _sample_rate) = self.build_source(path)?;
+        self.queue.push(PathBuf::from(path));
+        self.queue_durations.push(duration);
+        self.sink.append(source);
         Ok(())
     }
 
@@ -191,8 +231,8 @@ impl Player {
 
     pub fn stop(&mut self) {
         self.sink.stop();
-        self.current_path = None;
-        self.current_duration = None;
+        self.queue.clear();
+        self.queue_durations.clear();
         self.analyzer.reset(0);
     }
 
@@ -229,22 +269,43 @@ impl Player {
     }
 
     pub fn state(&self) -> PlayerState {
-        let duration_secs = self.current_duration.map(|d| d.as_secs_f64()).unwrap_or(0.0);
-        let position_secs = if self.current_path.is_some() {
-            self.sink.get_pos().as_secs_f64()
-        } else {
-            0.0
-        };
+        let queued = self.sink.len();
+        if queued == 0 {
+            return PlayerState {
+                path: None,
+                position_secs: 0.0,
+                duration_secs: 0.0,
+                paused: self.sink.is_paused(),
+                playing: false,
+                volume: self.sink.volume(),
+                queue_depth: 0,
+            };
+        }
+
+        // The audible source is the (queue.len() - queued)-th one appended; as
+        // the sink consumes a source, `sink.len()` decrements and this index
+        // advances, which is how gapless transitions are reported.
+        let index = self.queue.len().saturating_sub(queued);
+        let path = self
+            .queue
+            .get(index)
+            .map(|p| p.to_string_lossy().into_owned());
+        let duration_secs = self
+            .queue_durations
+            .get(index)
+            .copied()
+            .flatten()
+            .map(|d| d.as_secs_f64())
+            .unwrap_or(0.0);
+
         PlayerState {
-            path: self
-                .current_path
-                .as_ref()
-                .map(|p| p.to_string_lossy().into_owned()),
-            position_secs,
+            path,
+            position_secs: self.sink.get_pos().as_secs_f64(),
             duration_secs,
             paused: self.sink.is_paused(),
-            playing: self.current_path.is_some() && !self.sink.is_paused() && !self.sink.empty(),
+            playing: !self.sink.is_paused() && !self.sink.empty(),
             volume: self.sink.volume(),
+            queue_depth: queued.saturating_sub(1),
         }
     }
 }

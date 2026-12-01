@@ -48,6 +48,7 @@ fn with_commands<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builde
         commands::take_opened_files,
         commands::play,
         commands::pause,
+        commands::enqueue_next,
         commands::resume,
         commands::stop,
         commands::seek,

@@ -47,6 +47,10 @@ export async function pause(): Promise<void> {
   return invoke<void>('pause');
 }
 
+export async function enqueueNext(path: string): Promise<void> {
+  return invoke<void>('enqueue_next', { path });
+}
+
 export async function resume(): Promise<void> {
   return invoke<void>('resume');
 }

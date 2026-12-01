@@ -29,6 +29,9 @@ Built by [Vanguard Arts Software](https://github.com/VanguardArts).
   library in a local SQLite store.
 - **Full transport** — play/pause, next/previous, seek, volume, shuffle,
   repeat-all, and repeat-one.
+- **Gapless playback** — consecutive tracks flow into one another without a
+  gap; the next track is decoded and prerolled ahead of time so it starts the
+  instant the current one ends.
 - **Search** — instant filtering across title, artist, album, and filename.
 - **Beautiful and quiet** — a graphite theme with a single violet accent, dark
   and light modes, 1px hairlines, and keyboard-accessible controls.
@@ -112,7 +115,6 @@ directly.
 
 ## 🗺️ Roadmap
 
-- Gapless playback
 - OS media-key integration (MPRIS / SMTC / Now Playing)
 - More formats (e.g. additional codec support)
 

@@ -71,6 +71,14 @@ pub fn pause(player: State<'_, Mutex<Player>>) -> Result<(), String> {
 }
 
 #[tauri::command]
+pub fn enqueue_next(player: State<'_, Mutex<Player>>, path: String) -> Result<(), String> {
+    player
+        .lock()
+        .map_err(|_| "player lock poisoned".to_string())?
+        .enqueue_next(&path)
+}
+
+#[tauri::command]
 pub fn resume(player: State<'_, Mutex<Player>>) -> Result<(), String> {
     player.lock().map_err(|_| "player lock poisoned".to_string())?.resume();
     Ok(())

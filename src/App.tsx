@@ -15,6 +15,7 @@ import { Equalizer } from './Equalizer';
 import {
   createPlaylist,
   deletePlaylist,
+  enqueueNext,
   getPlaylist,
   getState,
   isTauri,
@@ -145,6 +146,7 @@ const initialPlayer: PlayerState = {
   paused: false,
   playing: false,
   volume: 0.9,
+  queueDepth: 0,
 };
 
 export default function App() {
@@ -183,6 +185,7 @@ export default function App() {
   // The list currently driving playback (library or the active playlist). It is
   // set explicitly whenever playback is (re)started from a particular list.
   const queueRef = useRef<Track[]>([]);
+  const prerollBusyRef = useRef(false);
   const openedTracksRef = useRef(openedTracks);
   const indexRef = useRef(index);
   const modeRef = useRef(mode);
@@ -272,6 +275,39 @@ export default function App() {
     if (isTauri) void setReplayGain(mode, p).catch(() => {});
   }, []);
 
+  // Computes the next track to preroll for gapless playback (respecting the
+  // current mode) and appends it to the running sink so it starts the instant
+  // the current track ends. Returns silently at the end of a non-repeating
+  // queue.
+  const preroll = useCallback((currentIndex: number) => {
+    const list = queueRef.current;
+    const m = modeRef.current;
+    if (list.length === 0 || currentIndex < 0 || currentIndex >= list.length) return;
+
+    let next: number | null = null;
+    if (m === 'shuffle' && list.length > 1) {
+      let r = currentIndex;
+      while (r === currentIndex) r = Math.floor(Math.random() * list.length);
+      next = r;
+    } else if (m === 'repeat-one') {
+      next = currentIndex;
+    } else {
+      next = currentIndex + 1;
+      if (next >= list.length) {
+        next = m === 'repeat' ? 0 : null;
+      }
+    }
+
+    if (next !== null && next >= 0 && next < list.length && !prerollBusyRef.current) {
+      prerollBusyRef.current = true;
+      enqueueNext(list[next].path)
+        .catch(() => {})
+        .finally(() => {
+          prerollBusyRef.current = false;
+        });
+    }
+  }, []);
+
   const playIndex = useCallback(
     async (i: number) => {
       const list = queueRef.current;
@@ -285,8 +321,9 @@ export default function App() {
         setError(String(e));
       }
       void fetchArtwork(track.path);
+      preroll(i);
     },
-    [fetchArtwork],
+    [fetchArtwork, preroll],
   );
 
   // Handles audio files opened from outside the app (double-clicked in a file
@@ -330,9 +367,10 @@ export default function App() {
           setError(String(e));
         }
         void fetchArtwork(first.path);
+        preroll(i);
       }
     },
-    [fetchArtwork],
+    [fetchArtwork, preroll],
   );
 
   const next = useCallback(() => {
@@ -367,31 +405,37 @@ export default function App() {
     void playIndex(n);
   }, [playIndex]);
 
-  // Poll native playback state; auto-advance when a track ends.
+  // Poll native playback state. The sink now advances gaplessly on its own (one
+  // track is prerolled ahead), so instead of re-issuing `play` at end-of-track
+  // we detect the transition (the audible path changes) to refresh the
+  // now-playing UI, and refill the one-track lookahead whenever it empties.
   useEffect(() => {
     if (!isTauri) return;
     const id = setInterval(async () => {
       try {
         const s = await getState();
+        const prevPath = playerRef.current.path;
         setPlayer(s);
-        if (
-          s.durationSecs > 0 &&
-          s.positionSecs > 0 &&
-          s.positionSecs + 0.4 >= s.durationSecs &&
-          !s.paused
-        ) {
-          if (modeRef.current === 'repeat-one') {
-            void playIndex(indexRef.current);
-          } else {
-            next();
+
+        let current = indexRef.current;
+        if (s.path && s.path !== prevPath) {
+          const i = queueRef.current.findIndex((t) => t.path === s.path);
+          if (i >= 0) {
+            current = i;
+            setIndex(i);
+            void fetchArtwork(s.path);
           }
+        }
+
+        if (s.queueDepth < 1 && s.playing && current >= 0) {
+          preroll(current);
         }
       } catch {
         /* ignore transient errors */
       }
     }, 500);
     return () => clearInterval(id);
-  }, [next, playIndex]);
+  }, [preroll, fetchArtwork]);
 
   // Intercept files opened from outside the app. On cold start the path(s) sit
   // in the `PendingFiles` buffer (queried once); on a running instance they

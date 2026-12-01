@@ -17,6 +17,7 @@ export interface PlayerState {
   paused: boolean;
   playing: boolean;
   volume: number;
+  queueDepth: number;
 }
 
 export type PlaybackMode = 'normal' | 'shuffle' | 'repeat' | 'repeat-one';
