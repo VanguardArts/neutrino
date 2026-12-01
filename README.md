@@ -22,8 +22,9 @@ Built by [Vanguard Arts Software](https://github.com/VanguardArts).
 
 ## ✨ Features
 
-- **Plays the formats you already have** — MP3, FLAC, OGG/Vorbis, AAC/M4A, WAV,
-  and more, decoded in pure Rust (via [Symphonia](https://github.com/pdeljanov/Symphonia)).
+- **Plays the formats you already have** — MP3 (MP1/MP2), FLAC, OGG/Vorbis, AAC/M4A,
+  ALAC, WAV, AIFF, CAF, and Matroska (MKV), decoded in pure Rust (via
+  [Symphonia](https://github.com/pdeljanov/Symphonia)).
 - **Folder-based library** — add one or more folders and Neutrino scans them
   recursively for audio, reads tags and embedded cover art, and keeps the
   library in a local SQLite store.
@@ -50,7 +51,8 @@ Built by [Vanguard Arts Software](https://github.com/VanguardArts).
   tags, with an optional pre-amp (Settings → Replay gain).
 - **OS media keys & Now Playing** — hardware play/pause/next/previous/stop/seek
   keys and the OS media widget work via MPRIS (Linux), SMTC (Windows), and
-  Now Playing (macOS), showing the current title/artist/album.
+  Now Playing (macOS), showing the current title/artist/album and its cover
+  artwork.
 - **Cross-platform** — native installers for Windows, macOS (Intel + Apple
   Silicon), and Linux.
 
@@ -115,10 +117,6 @@ The web UI talks to a small set of Rust commands (`scan_folder`, `play`,
 `seek`, `get_state`, `store_get`/`store_set`, …) over Tauri's IPC. All audio
 and file I/O happens natively; the frontend never touches the filesystem
 directly.
-
-## 🗺️ Roadmap
-
-- More formats (e.g. additional codec support)
 
 ## 📜 License
 
