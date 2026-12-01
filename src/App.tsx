@@ -39,6 +39,7 @@ import {
   trackArtwork,
 } from './tauri';
 import {
+  FolderIcon,
   FolderPlusIcon,
   EqualizerIcon,
   ListMusicIcon,
@@ -62,6 +63,13 @@ import {
 
 const COLLECTION = 'neutrino';
 const LIBRARY_KEY = 'library';
+
+// Audio extensions used for the playlist file-picker filter (mirrors the Rust
+// side's `AUDIO_EXTENSIONS`).
+const AUDIO_EXTENSIONS = [
+  'mp3', 'flac', 'ogg', 'oga', 'opus', 'm4a', 'mp4', 'm4b', 'aac', 'wav',
+  'aif', 'aiff', 'wv', 'ape', 'caf',
+];
 
 type Theme = 'system' | 'dark' | 'light';
 
@@ -125,6 +133,14 @@ function mergeTracks(existing: Track[], incoming: Track[]): Track[] {
   return sortTracks([...map.values()]);
 }
 
+// True when `trackPath` lives inside `folder` (handles both / and \ separators).
+function isUnderFolder(trackPath: string, folder: string): boolean {
+  const f = folder.replace(/[\\/]+$/, '');
+  if (!trackPath.startsWith(f)) return false;
+  const c = trackPath[f.length];
+  return c === '/' || c === '\\';
+}
+
 // True when the user is typing in a text/select field (where global transport
 // shortcuts must not fire). Range inputs are excluded so sliders stay usable.
 function isTextEntry(el: HTMLElement | null): boolean {
@@ -156,6 +172,8 @@ export default function App() {
   const [openedTracks, setOpenedTracks] = useState<Track[]>([]);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [folders, setFolders] = useState<string[]>([]);
+  // The folder currently being browsed (null = show the whole library).
+  const [activeFolder, setActiveFolder] = useState<string | null>(null);
   const [index, setIndex] = useState(-1);
   const [mode, setMode] = useState<PlaybackMode>('normal');
   const [player, setPlayer] = useState<PlayerState>(initialPlayer);
@@ -566,6 +584,7 @@ export default function App() {
 
   const removeFolder = (folder: string) => {
     setFolders((prev) => prev.filter((f) => f !== folder));
+    setActiveFolder((cur) => (cur === folder ? null : cur));
   };
 
   const playTrack = (track: Track) => {
@@ -630,17 +649,48 @@ export default function App() {
     }
   };
 
-  const addSelectedToPlaylist = async () => {
+  // Append track paths to the active playlist (deduped, order preserved).
+  const appendToPlaylist = async (paths: string[]) => {
     if (!activePlaylist) return;
-    const paths = selected.size
-      ? Array.from(selected)
-      : displayed.map((t) => t.path);
     const existing = new Set(activePlaylist.tracks.map((t) => t.path));
     const merged = activePlaylist.tracks.map((t) => t.path);
     for (const p of paths) if (!existing.has(p)) merged.push(p);
     try {
       await setPlaylistTracks(activePlaylist.id, merged);
       await openPlaylist(activePlaylist.id);
+    } catch (e) {
+      setError(String(e));
+    }
+  };
+
+  const addFilesToPlaylist = async () => {
+    if (!isTauri || !activePlaylist) return;
+    try {
+      const picked = await open({
+        multiple: true,
+        directory: false,
+        title: 'Add tracks to playlist',
+        filters: [{ name: 'Audio', extensions: AUDIO_EXTENSIONS }],
+      });
+      const paths = Array.isArray(picked) ? picked : picked ? [picked] : [];
+      if (paths.length) await appendToPlaylist(paths);
+    } catch (e) {
+      setError(String(e));
+    }
+  };
+
+  const addFolderToPlaylist = async () => {
+    if (!isTauri || !activePlaylist) return;
+    try {
+      const picked = await open({
+        directory: true,
+        multiple: false,
+        title: 'Add a folder to playlist',
+      });
+      if (typeof picked === 'string' && picked) {
+        const tracks = await scanFolder(picked);
+        await appendToPlaylist(tracks.map((t) => t.path));
+      }
     } catch (e) {
       setError(String(e));
     }
@@ -901,8 +951,13 @@ export default function App() {
     );
   }, [tracks, search]);
 
-  // The list shown in the main pane (a playlist, or the search-filtered library).
-  const displayed = activePlaylist ? activePlaylist.tracks : visible;
+  // The list shown in the main pane: the active playlist, or the library
+  // filtered by search and (optionally) the selected folder.
+  const displayed = activePlaylist
+    ? activePlaylist.tracks
+    : activeFolder
+      ? visible.filter((t) => isUnderFolder(t.path, activeFolder))
+      : visible;
 
   // The currently-playing track, resolved from the backend's `player.path` so it
   // survives switching between library and playlist views.
@@ -1094,10 +1149,13 @@ export default function App() {
         <aside className="hidden w-60 shrink-0 flex-col border-r md:flex">
           <div className="flex items-center justify-between px-4 py-3">
             <button
-              onClick={closePlaylist}
+              onClick={() => {
+                closePlaylist();
+                setActiveFolder(null);
+              }}
               className={cn(
                 'caption',
-                activePlaylistId === null
+                activePlaylistId === null && activeFolder === null
                   ? 'text-primary'
                   : 'text-muted-foreground hover:text-foreground',
               )}
@@ -1110,13 +1168,24 @@ export default function App() {
             {folders.map((f) => (
               <div
                 key={f}
-                className="group flex items-center gap-2 rounded-md px-2 py-1 text-xs text-muted-foreground hover:bg-secondary"
+                onClick={() => {
+                  closePlaylist();
+                  setActiveFolder(f);
+                }}
+                className={cn(
+                  'group flex cursor-pointer items-center gap-2 rounded-md px-2 py-1 text-xs text-muted-foreground hover:bg-secondary',
+                  activePlaylistId === null && activeFolder === f && 'bg-secondary text-foreground',
+                )}
                 title={f}
               >
+                <FolderIcon size={13} className="shrink-0" />
                 <span className="truncate">{f.split(/[\\/]/).pop() || f}</span>
                 <button
-                  onClick={() => removeFolder(f)}
-                  className="ml-auto opacity-0 transition-opacity group-hover:opacity-100"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    removeFolder(f);
+                  }}
+                  className="ml-auto shrink-0 opacity-0 transition-opacity group-hover:opacity-100"
                   aria-label={`Remove ${f}`}
                   title="Remove folder"
                 >
@@ -1214,11 +1283,12 @@ export default function App() {
                 {activePlaylist.tracks.length}
               </span>
               <div className="ml-auto flex items-center gap-2">
-                {selected.size > 0 && (
-                  <Button size="sm" variant="secondary" onClick={addSelectedToPlaylist}>
-                    <PlusIcon size={14} /> Add {selected.size}
-                  </Button>
-                )}
+                <Button size="sm" variant="secondary" onClick={addFilesToPlaylist}>
+                  <PlusIcon size={14} /> Add files
+                </Button>
+                <Button size="sm" variant="secondary" onClick={addFolderToPlaylist}>
+                  <FolderPlusIcon size={14} /> Add folder
+                </Button>
                 <Button size="sm" variant="ghost" onClick={closePlaylist}>
                   Back to library
                 </Button>
@@ -1234,16 +1304,20 @@ export default function App() {
                   title={
                     activePlaylist
                       ? 'Playlist is empty'
-                      : tracks.length === 0
-                        ? 'Your library is empty'
-                        : 'No matches'
+                      : activeFolder
+                        ? 'No tracks in this folder'
+                        : tracks.length === 0
+                          ? 'Your library is empty'
+                          : 'No matches'
                   }
                   description={
                     activePlaylist
-                      ? 'Open the library, select tracks, and add them to this playlist.'
-                      : tracks.length === 0
-                        ? 'Add a folder of music to get started. Everything stays on this device.'
-                        : 'Try a different search.'
+                      ? 'Use "Add files" or "Add folder" above to add music.'
+                      : activeFolder
+                        ? 'Go back to Library, or add a different folder.'
+                        : tracks.length === 0
+                          ? 'Add a folder of music to get started. Everything stays on this device.'
+                          : 'Try a different search.'
                   }
                   action={
                     tracks.length === 0 && !activePlaylist ? (
