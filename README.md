@@ -85,6 +85,55 @@ into Applications. Right-click → **Open** if Gatekeeper warns.
 - **Debian / Ubuntu / Mint** (`.deb`): `sudo apt install ./neutrino_*_amd64.deb`
 - **Fedora / RHEL / openSUSE** (`.rpm`): `sudo dnf install ./neutrino-*.x86_64.rpm`
 
+The `.deb` installs the binary at `/usr/bin/neutrino` under package name
+`neutrino`.
+
+## 🔄 Updating
+
+Installing a newer release over an existing one upgrades it in place.
+
+- **Debian / Ubuntu / Mint**: download the new `.deb` and run
+  `sudo apt install ./neutrino_*_amd64.deb` (or `sudo dpkg -i neutrino_*_amd64.deb`)
+  — `apt`/`dpkg` upgrades the installed `neutrino` package and keeps your
+  library, playlists, and settings.
+- **Fedora / RHEL / openSUSE**: `sudo dnf install ./neutrino-*.x86_64.rpm`.
+- **Windows / macOS**: download and run the new installer/dmg; it replaces the
+  previous version and preserves your library.
+
+## 🗑️ Uninstalling
+
+### 🐧 Linux
+
+**Debian / Ubuntu / Mint** — remove the app:
+```bash
+sudo apt remove neutrino
+```
+To also remove its configuration in one step, use `purge`:
+```bash
+sudo apt purge neutrino
+```
+
+**Fedora / RHEL / openSUSE**:
+```bash
+sudo dnf remove neutrino
+```
+
+Your music library (the SQLite index), playlists, settings, and cached cover
+art are stored separately under your home folder and are **not** removed by
+`apt remove`/`purge`. To delete them too, run:
+```bash
+rm -rf ~/.local/share/com.vanguardarts.neutrino
+```
+
+### 🪟 Windows
+Uninstall from **Settings → Apps → Installed apps**, or run the `-setup.exe`
+installer's uninstaller. To remove the local library and settings, delete
+`%APPDATA%\com.vanguardarts.neutrino`.
+
+### 🍎 macOS
+Drag Neutrino out of **Applications** to the Trash. To remove its data, delete
+`~/Library/Application Support/com.vanguardarts.neutrino`.
+
 ## 🛠️ Building from source
 
 ### Prerequisites
