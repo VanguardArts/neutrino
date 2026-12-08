@@ -118,6 +118,9 @@ sudo apt purge neutrino
 sudo dnf remove neutrino
 ```
 
+**AppImage** — delete the `.AppImage` file (self-contained; nothing is
+installed system-wide).
+
 Your music library (the SQLite index), playlists, settings, and cached cover
 art are stored separately under your home folder and are **not** removed by
 `apt remove`/`purge`. To delete them too, run:
