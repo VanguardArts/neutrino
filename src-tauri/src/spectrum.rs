@@ -249,13 +249,10 @@ fn analyze(g: &mut Inner) {
 
     let edges = g.edges;
     for (b, (start, stop)) in edges.iter().enumerate() {
-        let mut m = 0.0f32;
-        for k in *start..*stop {
-            let mag = g.buf[k].norm();
-            if mag > m {
-                m = mag;
-            }
-        }
+        let m = g.buf[*start..*stop]
+            .iter()
+            .map(|c| c.norm())
+            .fold(0.0f32, f32::max);
         // Hann + full-scale sine peaks near FFT_SIZE/4; normalize to ~0..1.
         let v = (m / (FFT_SIZE as f32 / 4.0)).sqrt();
         g.bands[b] = v.clamp(0.0, 1.0);
