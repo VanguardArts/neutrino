@@ -29,9 +29,7 @@ use rodio::Source;
 use symphonia::core::audio::{AudioBufferRef, SampleBuffer, SignalSpec};
 use symphonia::core::codecs::{Decoder as CodecDecoder, DecoderOptions, CODEC_TYPE_NULL};
 use symphonia::core::errors::Error as SymphoniaError;
-use symphonia::core::formats::{
-    FormatOptions, FormatReader, SeekMode, SeekTo, SeekedTo,
-};
+use symphonia::core::formats::{FormatOptions, FormatReader, SeekMode, SeekTo, SeekedTo};
 use symphonia::core::io::MediaSourceStream;
 use symphonia::core::meta::MetadataOptions;
 use symphonia::core::probe::Hint;
@@ -59,14 +57,12 @@ impl Decoder {
             .map(|s| s.to_ascii_lowercase());
 
         match extension.as_deref() {
-            Some("opus") => decode_opus(path)
-                .map(|(samples, channels, sample_rate)| {
-                    Decoder::Pcm(SamplesBuffer::new(channels, sample_rate, samples))
-                }),
-            Some("wv") => decode_wavpack(path)
-                .map(|(samples, channels, sample_rate)| {
-                    Decoder::Pcm(SamplesBuffer::new(channels, sample_rate, samples))
-                }),
+            Some("opus") => decode_opus(path).map(|(samples, channels, sample_rate)| {
+                Decoder::Pcm(SamplesBuffer::new(channels, sample_rate, samples))
+            }),
+            Some("wv") => decode_wavpack(path).map(|(samples, channels, sample_rate)| {
+                Decoder::Pcm(SamplesBuffer::new(channels, sample_rate, samples))
+            }),
             Some("ape") => decode_ape(path).map(|(samples, channels, sample_rate)| {
                 Decoder::Pcm(SamplesBuffer::new(channels, sample_rate, samples))
             }),
@@ -240,7 +236,10 @@ impl SymphoniaDecoder {
         let mut decoded = self.decoder.decode(&packet);
         for _ in 0..MAX_DECODE_RETRIES {
             if decoded.is_err() {
-                let packet = self.format.next_packet().map_err(|e| other(e.to_string()))?;
+                let packet = self
+                    .format
+                    .next_packet()
+                    .map_err(|e| other(e.to_string()))?;
                 decoded = self.decoder.decode(&packet);
             }
         }
@@ -264,7 +263,12 @@ fn make_buffer(decoded: AudioBufferRef, spec: &SignalSpec) -> SampleBuffer<i16> 
     buffer
 }
 
-fn skip_back_a_tiny_bit(Time { mut seconds, mut frac }: Time) -> Time {
+fn skip_back_a_tiny_bit(
+    Time {
+        mut seconds,
+        mut frac,
+    }: Time,
+) -> Time {
     frac -= 0.0001;
     if frac < 0.0 {
         seconds = seconds.saturating_sub(1);
@@ -312,7 +316,13 @@ impl Source for SymphoniaDecoder {
 
         let seek_res = self
             .format
-            .seek(SeekMode::Accurate, SeekTo::Time { time, track_id: None })
+            .seek(
+                SeekMode::Accurate,
+                SeekTo::Time {
+                    time,
+                    track_id: None,
+                },
+            )
             .map_err(|e| other(e.to_string()))?;
 
         self.refine_position(seek_res)?;
@@ -405,7 +415,11 @@ fn decode_wavpack(path: &str) -> Result<(Vec<i16>, u16, u32), String> {
         stream
             .samples
             .iter()
-            .map(|&s| (f32::from_bits(s as u32) * 32767.0).round().clamp(-32768.0, 32767.0) as i16)
+            .map(|&s| {
+                (f32::from_bits(s as u32) * 32767.0)
+                    .round()
+                    .clamp(-32768.0, 32767.0) as i16
+            })
             .collect()
     } else {
         let shift = stream.bits_per_sample.saturating_sub(16);
@@ -450,7 +464,9 @@ fn decode_ape(path: &str) -> Result<(Vec<i16>, u16, u32), String> {
         return Err("floating-point APE is not supported".to_string());
     }
 
-    let pcm = decoder.decode_all().map_err(|e| format!("ape decode: {e}"))?;
+    let pcm = decoder
+        .decode_all()
+        .map_err(|e| format!("ape decode: {e}"))?;
     let samples = ape_pcm_to_i16(&pcm, info.bits_per_sample, info.is_signed_8bit)?;
 
     Ok((samples, channels, sample_rate))
@@ -475,8 +491,7 @@ fn ape_pcm_to_i16(
 
     match bits_per_sample {
         8 => {
-            for i in 0..n {
-                let b = data[i];
+            for &b in data {
                 let v = if is_signed_8bit {
                     (b as i8) as i16
                 } else {
@@ -486,14 +501,12 @@ fn ape_pcm_to_i16(
             }
         }
         16 => {
-            for i in 0..n {
-                let b = &data[i * 2..i * 2 + 2];
+            for b in data.chunks_exact(2) {
                 out.push(i16::from_le_bytes([b[0], b[1]]));
             }
         }
         24 => {
-            for i in 0..n {
-                let b = &data[i * 3..i * 3 + 3];
+            for b in data.chunks_exact(3) {
                 let mut v = (b[0] as i32) | ((b[1] as i32) << 8) | ((b[2] as i32) << 16);
                 if v & 0x80_0000 != 0 {
                     v |= !0xff_ffff; // sign-extend 24-bit → 32-bit
@@ -502,8 +515,7 @@ fn ape_pcm_to_i16(
             }
         }
         32 => {
-            for i in 0..n {
-                let b = &data[i * 4..i * 4 + 4];
+            for b in data.chunks_exact(4) {
                 let v = i32::from_le_bytes([b[0], b[1], b[2], b[3]]);
                 out.push((v >> 16) as i16);
             }

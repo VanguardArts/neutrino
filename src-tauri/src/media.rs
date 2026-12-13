@@ -66,7 +66,9 @@ fn map_event(event: Event) -> Option<MediaControl> {
         Event::Stop => Some(MediaControl::Stop),
         Event::Next => Some(MediaControl::Next),
         Event::Previous => Some(MediaControl::Previous),
-        Event::SeekTo(d) => Some(MediaControl::SeekTo { secs: d.as_secs_f64() }),
+        Event::SeekTo(d) => Some(MediaControl::SeekTo {
+            secs: d.as_secs_f64(),
+        }),
         Event::SeekBy(s) => Some(MediaControl::SeekBy { secs: s }),
         Event::SetVolume(v) => Some(MediaControl::SetVolume { volume: v }),
         Event::SetShuffle(b) => Some(MediaControl::SetShuffle { shuffle: b }),
@@ -76,7 +78,9 @@ fn map_event(event: Event) -> Option<MediaControl> {
                 Repeat::One => "one",
                 Repeat::All => "all",
             };
-            Some(MediaControl::SetRepeat { repeat: repeat.to_string() })
+            Some(MediaControl::SetRepeat {
+                repeat: repeat.to_string(),
+            })
         }
         Event::Raise => Some(MediaControl::Raise),
         Event::Quit => Some(MediaControl::Quit),
@@ -186,7 +190,13 @@ fn spawn_publisher(app: AppHandle, data_dir: PathBuf) {
                     Err(_) => continue,
                 };
                 let s = player.state();
-                (s.path, s.position_secs, s.duration_secs, s.playing, s.volume)
+                (
+                    s.path,
+                    s.position_secs,
+                    s.duration_secs,
+                    s.playing,
+                    s.volume,
+                )
             };
 
             let mode = match mode_state.lock() {

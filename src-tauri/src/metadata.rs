@@ -7,8 +7,8 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
+use base64::Engine as _;
 use lofty::config::WriteOptions;
 use lofty::file::{AudioFile, TaggedFileExt};
 use lofty::picture::PictureType;
@@ -62,7 +62,9 @@ pub fn collect_audio_files(dir: &Path, out: &mut Vec<PathBuf>) -> Result<(), Str
 }
 
 fn first_string(value: Option<&str>) -> Option<String> {
-    value.map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
+    value
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
 }
 
 /// Reads a single track's metadata. Falls back to the file name for the title.
@@ -85,7 +87,15 @@ pub fn read_track(path: &Path) -> Track {
                 let duration = tagged.properties().duration();
                 (title, artist, album, genre, year, track_number, duration)
             }
-            Err(_) => (None, None, None, None, None, None, std::time::Duration::ZERO),
+            Err(_) => (
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                std::time::Duration::ZERO,
+            ),
         };
 
     Track {
@@ -216,16 +226,34 @@ pub fn read_metadata(path: &str) -> Result<TrackMetadata, String> {
         .unwrap_or_default();
 
     let editable = EditableTags {
-        title: tag.map(|t| t.title()).flatten().map(|s| s.into_owned()).unwrap_or_default(),
-        artist: tag.map(|t| t.artist()).flatten().map(|s| s.into_owned()).unwrap_or_default(),
+        title: tag
+            .and_then(|t| t.title())
+            .map(|s| s.into_owned())
+            .unwrap_or_default(),
+        artist: tag
+            .and_then(|t| t.artist())
+            .map(|s| s.into_owned())
+            .unwrap_or_default(),
         album_artist: tag
             .and_then(|t| t.get_string(&ItemKey::AlbumArtist))
             .unwrap_or_default()
             .to_string(),
-        album: tag.map(|t| t.album()).flatten().map(|s| s.into_owned()).unwrap_or_default(),
-        genre: tag.map(|t| t.genre()).flatten().map(|s| s.into_owned()).unwrap_or_default(),
-        year: tag.and_then(|t| t.year()).map(|y| y.to_string()).unwrap_or_default(),
-        track: match (tag.and_then(|t| t.track()), tag.and_then(|t| t.track_total())) {
+        album: tag
+            .and_then(|t| t.album())
+            .map(|s| s.into_owned())
+            .unwrap_or_default(),
+        genre: tag
+            .and_then(|t| t.genre())
+            .map(|s| s.into_owned())
+            .unwrap_or_default(),
+        year: tag
+            .and_then(|t| t.year())
+            .map(|y| y.to_string())
+            .unwrap_or_default(),
+        track: match (
+            tag.and_then(|t| t.track()),
+            tag.and_then(|t| t.track_total()),
+        ) {
             (Some(n), Some(t)) => format!("{n}/{t}"),
             (Some(n), None) => n.to_string(),
             _ => String::new(),
@@ -240,8 +268,7 @@ pub fn read_metadata(path: &str) -> Result<TrackMetadata, String> {
             .unwrap_or_default()
             .to_string(),
         comment: tag
-            .map(|t| t.comment())
-            .flatten()
+            .and_then(|t| t.comment())
             .map(|s| s.into_owned())
             .unwrap_or_default(),
     };
@@ -380,7 +407,9 @@ fn embedded_artwork(path: &str) -> Result<Option<(Vec<u8>, &'static str)>, Strin
         .find(|p| p.pic_type() == PictureType::CoverFront)
         .or_else(|| pictures.first());
 
-    let Some(picture) = picture else { return Ok(None) };
+    let Some(picture) = picture else {
+        return Ok(None);
+    };
     let data = picture.data().to_vec();
     if data.is_empty() {
         return Ok(None);
@@ -453,7 +482,10 @@ pub fn read_replay_gain(path: &str) -> Result<ReplayGainInfo, String> {
     let album_gain_db = tag
         .get_string(&ItemKey::ReplayGainAlbumGain)
         .and_then(parse_replay_gain_db);
-    Ok(ReplayGainInfo { track_gain_db, album_gain_db })
+    Ok(ReplayGainInfo {
+        track_gain_db,
+        album_gain_db,
+    })
 }
 
 /// Scans a directory tree and returns all tracks, sorted by path.

@@ -91,16 +91,14 @@ pub fn run() {
     let builder = tauri::Builder::default();
     let app = with_commands(builder)
         // Must be registered FIRST so it intercepts a second launch's argv.
-        .plugin(tauri_plugin_single_instance::init(
-            |app, argv, _cwd| {
-                let files: Vec<String> = argv
-                    .into_iter()
-                    .skip(1)
-                    .filter(|a| is_audio_arg(a))
-                    .collect();
-                deliver_files(app, files);
-            },
-        ))
+        .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
+            let files: Vec<String> = argv
+                .into_iter()
+                .skip(1)
+                .filter(|a| is_audio_arg(a))
+                .collect();
+            deliver_files(app, files);
+        }))
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_opener::init())

@@ -128,13 +128,12 @@ fn band_edges(sample_rate: u32) -> [(usize, usize); BANDS] {
         .max(lo + 1);
     let mut edges = [(0usize, 0usize); BANDS];
     let mut prev = lo;
-    for b in 0..BANDS {
-        let ratio = hi as f64 / lo as f64;
-        let end =
-            (lo as f64 * ratio.powf((b + 1) as f64 / BANDS as f64)).round() as usize;
+    let ratio = hi as f64 / lo as f64;
+    for (b, edge) in edges.iter_mut().enumerate() {
+        let end = (lo as f64 * ratio.powf((b + 1) as f64 / BANDS as f64)).round() as usize;
         let start = prev;
         let stop = (start + 1).max(end).min(FFT_SIZE / 2);
-        edges[b] = (start, stop);
+        *edge = (start, stop);
         prev = stop;
     }
     edges

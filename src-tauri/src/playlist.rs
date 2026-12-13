@@ -73,7 +73,7 @@ pub fn list(store: &StoreState) -> Result<Vec<PlaylistInfo>, String> {
             });
         }
     }
-    out.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    out.sort_by_key(|a| a.name.to_lowercase());
     Ok(out)
 }
 
@@ -83,8 +83,19 @@ pub fn create(store: &StoreState, name: &str) -> Result<PlaylistInfo, String> {
         return Err("playlist name cannot be empty".to_string());
     }
     let id = new_id();
-    write_data(store, &id, &PlaylistData { name: name.clone(), paths: Vec::new() })?;
-    Ok(PlaylistInfo { id, name, track_count: 0 })
+    write_data(
+        store,
+        &id,
+        &PlaylistData {
+            name: name.clone(),
+            paths: Vec::new(),
+        },
+    )?;
+    Ok(PlaylistInfo {
+        id,
+        name,
+        track_count: 0,
+    })
 }
 
 pub fn delete(store: &StoreState, id: &str) -> Result<(), String> {
@@ -102,12 +113,20 @@ pub fn rename(store: &StoreState, id: &str, name: &str) -> Result<(), String> {
 }
 
 /// Replaces a playlist's ordered track list (used for add/remove/reorder).
-pub fn set_tracks(store: &StoreState, id: &str, paths: Vec<String>) -> Result<PlaylistInfo, String> {
+pub fn set_tracks(
+    store: &StoreState,
+    id: &str,
+    paths: Vec<String>,
+) -> Result<PlaylistInfo, String> {
     let mut data = read_data(store, id)?.ok_or_else(|| "playlist not found".to_string())?;
     data.paths = paths;
     let count = data.paths.len();
     write_data(store, id, &data)?;
-    Ok(PlaylistInfo { id: id.to_string(), name: data.name, track_count: count })
+    Ok(PlaylistInfo {
+        id: id.to_string(),
+        name: data.name,
+        track_count: count,
+    })
 }
 
 /// Resolves a playlist's paths to full track metadata (missing files skipped).
@@ -121,5 +140,9 @@ pub fn get(store: &StoreState, id: &str) -> Result<Playlist, String> {
         }
         tracks.push(read_track(std::path::Path::new(path)));
     }
-    Ok(Playlist { id: id.to_string(), name: data.name, tracks })
+    Ok(Playlist {
+        id: id.to_string(),
+        name: data.name,
+        tracks,
+    })
 }

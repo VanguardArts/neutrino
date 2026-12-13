@@ -84,7 +84,13 @@ struct Biquad {
     a2: f32,
 }
 
-const IDENTITY: Biquad = Biquad { b0: 1.0, b1: 0.0, b2: 0.0, a1: 0.0, a2: 0.0 };
+const IDENTITY: Biquad = Biquad {
+    b0: 1.0,
+    b1: 0.0,
+    b2: 0.0,
+    a1: 0.0,
+    a2: 0.0,
+};
 
 /// RBJ "peaking EQ" coefficients. Near-zero gain yields an identity filter.
 #[inline]
@@ -102,7 +108,13 @@ fn peaking(f0: f32, fs: f32, gain_db: f32, q: f32) -> Biquad {
     let a0 = 1.0 + alpha / a;
     let a1 = -2.0 * cw;
     let a2 = 1.0 - alpha / a;
-    Biquad { b0: b0 / a0, b1: b1 / a0, b2: b2 / a0, a1: a1 / a0, a2: a2 / a0 }
+    Biquad {
+        b0: b0 / a0,
+        b1: b1 / a0,
+        b2: b2 / a0,
+        a1: a1 / a0,
+        a2: a2 / a0,
+    }
 }
 
 /// Wraps an `i16` source, applying the EQ. Coefficients are rebuilt lazily
@@ -120,11 +132,7 @@ pub struct EqualizerSource<S: Source<Item = i16>> {
 }
 
 impl<S: Source<Item = i16>> EqualizerSource<S> {
-    pub fn new(
-        inner: S,
-        gains: Arc<Mutex<[f32; EQ_BANDS]>>,
-        enabled: Arc<AtomicBool>,
-    ) -> Self {
+    pub fn new(inner: S, gains: Arc<Mutex<[f32; EQ_BANDS]>>, enabled: Arc<AtomicBool>) -> Self {
         let channels = (inner.channels() as usize).max(1);
         let sample_rate = inner.sample_rate();
         Self {

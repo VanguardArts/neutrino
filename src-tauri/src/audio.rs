@@ -90,7 +90,9 @@ impl<S: Source<Item = i16>> Iterator for GainSource<S> {
         if self.factor == 1.0 {
             return Some(sample);
         }
-        let scaled = (sample as f32 * self.factor).round().clamp(-32768.0, 32767.0);
+        let scaled = (sample as f32 * self.factor)
+            .round()
+            .clamp(-32768.0, 32767.0);
         Some(scaled as i16)
     }
 }
@@ -121,7 +123,8 @@ impl<S: Source<Item = i16>> Source for GainSource<S> {
 /// → equalizer → replay-gain. Kept as a concrete type so it can be appended
 /// directly (rodio's `Source` is `Sized`, so it cannot be boxed as a trait
 /// object and still satisfy `Sink::append`).
-type TrackSource = GainSource<crate::eq::EqualizerSource<crate::spectrum::TapSource<crate::decoder::Decoder>>>;
+type TrackSource =
+    GainSource<crate::eq::EqualizerSource<crate::spectrum::TapSource<crate::decoder::Decoder>>>;
 
 pub struct Player {
     sink: Sink,
@@ -159,19 +162,16 @@ impl Player {
     /// its known duration and sample rate. Does *not* touch the sink or the
     /// analyzer, so it is safe to call for a prerolled next track while another
     /// still plays.
-    fn build_source(
-        &self,
-        path: &str,
-    ) -> Result<(TrackSource, Option<Duration>, u32), String> {
+    fn build_source(&self, path: &str) -> Result<(TrackSource, Option<Duration>, u32), String> {
         // Decoder dispatch is by extension: symphonia for the bulk of formats,
         // dedicated pure-Rust backends for Opus/WavPack/APE.
-        let source =
-            crate::decoder::Decoder::new(path).map_err(|e| format!("decode: {e}"))?;
+        let source = crate::decoder::Decoder::new(path).map_err(|e| format!("decode: {e}"))?;
         let duration = source.total_duration();
         let sample_rate = source.sample_rate();
 
         let tapped = crate::spectrum::TapSource::new(source, self.analyzer.clone());
-        let eq = crate::eq::EqualizerSource::new(tapped, self.eq.gains_arc(), self.eq.enabled_arc());
+        let eq =
+            crate::eq::EqualizerSource::new(tapped, self.eq.gains_arc(), self.eq.enabled_arc());
 
         // ReplayGain: turn the selected tag gain plus the user pre-amp into a
         // linear factor, then apply it as the outermost (last) wrapper so it

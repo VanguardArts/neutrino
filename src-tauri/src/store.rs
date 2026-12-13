@@ -28,7 +28,9 @@ impl StoreState {
 
     /// Opens (or creates) the store on first use.
     fn connection(&self) -> Result<std::sync::MutexGuard<'_, Option<Connection>>, String> {
-        self.inner.lock().map_err(|_| "store lock poisoned".to_string())
+        self.inner
+            .lock()
+            .map_err(|_| "store lock poisoned".to_string())
     }
 
     fn open(&self) -> Result<Connection, String> {

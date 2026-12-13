@@ -8,12 +8,12 @@ use std::sync::Mutex;
 use tauri::State;
 
 use crate::audio::{Player, PlayerState, ReplayGainMode};
+use crate::eq::EqSettings;
+use crate::media::PlaybackMode as MediaPlaybackMode;
 use crate::metadata::{
     read_artwork, read_metadata, scan_folder as scan, write_metadata, EditableTags, Track,
     TrackMetadata,
 };
-use crate::eq::EqSettings;
-use crate::media::PlaybackMode as MediaPlaybackMode;
 
 #[derive(Debug, Clone, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -62,12 +62,18 @@ pub fn take_opened_files(state: State<'_, PendingFiles>) -> Result<Vec<String>, 
 
 #[tauri::command]
 pub fn play(player: State<'_, Mutex<Player>>, path: String) -> Result<(), String> {
-    player.lock().map_err(|_| "player lock poisoned".to_string())?.play(&path)
+    player
+        .lock()
+        .map_err(|_| "player lock poisoned".to_string())?
+        .play(&path)
 }
 
 #[tauri::command]
 pub fn pause(player: State<'_, Mutex<Player>>) -> Result<(), String> {
-    player.lock().map_err(|_| "player lock poisoned".to_string())?.pause();
+    player
+        .lock()
+        .map_err(|_| "player lock poisoned".to_string())?
+        .pause();
     Ok(())
 }
 
@@ -81,24 +87,36 @@ pub fn enqueue_next(player: State<'_, Mutex<Player>>, path: String) -> Result<()
 
 #[tauri::command]
 pub fn resume(player: State<'_, Mutex<Player>>) -> Result<(), String> {
-    player.lock().map_err(|_| "player lock poisoned".to_string())?.resume();
+    player
+        .lock()
+        .map_err(|_| "player lock poisoned".to_string())?
+        .resume();
     Ok(())
 }
 
 #[tauri::command]
 pub fn stop(player: State<'_, Mutex<Player>>) -> Result<(), String> {
-    player.lock().map_err(|_| "player lock poisoned".to_string())?.stop();
+    player
+        .lock()
+        .map_err(|_| "player lock poisoned".to_string())?
+        .stop();
     Ok(())
 }
 
 #[tauri::command]
 pub fn seek(player: State<'_, Mutex<Player>>, secs: f64) -> Result<(), String> {
-    player.lock().map_err(|_| "player lock poisoned".to_string())?.seek(secs)
+    player
+        .lock()
+        .map_err(|_| "player lock poisoned".to_string())?
+        .seek(secs)
 }
 
 #[tauri::command]
 pub fn set_volume(player: State<'_, Mutex<Player>>, volume: f32) -> Result<(), String> {
-    player.lock().map_err(|_| "player lock poisoned".to_string())?.set_volume(volume);
+    player
+        .lock()
+        .map_err(|_| "player lock poisoned".to_string())?
+        .set_volume(volume);
     Ok(())
 }
 
@@ -168,7 +186,10 @@ pub fn get_replay_gain(player: State<'_, Mutex<Player>>) -> Result<ReplayGainSet
         .lock()
         .map_err(|_| "player lock poisoned".to_string())?
         .replay_gain();
-    Ok(ReplayGainSettings { mode: mode.as_str().to_string(), preamp_db })
+    Ok(ReplayGainSettings {
+        mode: mode.as_str().to_string(),
+        preamp_db,
+    })
 }
 
 #[tauri::command]
@@ -179,7 +200,11 @@ pub fn set_mode(state: State<'_, Mutex<MediaPlaybackMode>>, mode: String) -> Res
 }
 
 #[tauri::command]
-pub fn store_get(store: State<'_, StoreState>, collection: String, key: String) -> Result<Option<String>, String> {
+pub fn store_get(
+    store: State<'_, StoreState>,
+    collection: String,
+    key: String,
+) -> Result<Option<String>, String> {
     store.get(&collection, &key)
 }
 
@@ -214,7 +239,11 @@ pub fn playlist_delete(store: State<'_, StoreState>, id: String) -> Result<(), S
 }
 
 #[tauri::command]
-pub fn playlist_rename(store: State<'_, StoreState>, id: String, name: String) -> Result<(), String> {
+pub fn playlist_rename(
+    store: State<'_, StoreState>,
+    id: String,
+    name: String,
+) -> Result<(), String> {
     crate::playlist::rename(&store, &id, &name)
 }
 
