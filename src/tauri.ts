@@ -123,6 +123,11 @@ export async function getPlaylist(id: string): Promise<Playlist> {
   return invoke<Playlist>('playlist_get', { id });
 }
 
+/** Appends to the playlist's stored list (deduped); keeps entries whose files are missing. */
+export async function addPlaylistTracks(id: string, paths: string[]): Promise<PlaylistInfo> {
+  return invoke<PlaylistInfo>('playlist_add_tracks', { id, paths });
+}
+
 export async function setPlaylistTracks(id: string, paths: string[]): Promise<PlaylistInfo> {
   return invoke<PlaylistInfo>('playlist_set_tracks', { id, paths });
 }

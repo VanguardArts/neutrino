@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Neutrino",
-  "version": "0.3.1",
+  "version": "0.4.0",
   "identifier": "com.vanguardarts.neutrino",
   "build": {
     "beforeDevCommand": "npm run dev",
@@ -34,12 +34,22 @@
         "base-uri": "'self'",
         "form-action": "'self'"
       },
-      "dangerousDisableAssetCspModification": ["style-src"]
+      "dangerousDisableAssetCspModification": [
+        "style-src"
+      ]
     }
   },
   "bundle": {
     "active": true,
-    "targets": ["deb", "rpm", "appimage", "nsis", "msi", "app", "dmg"],
+    "targets": [
+      "deb",
+      "rpm",
+      "appimage",
+      "nsis",
+      "msi",
+      "app",
+      "dmg"
+    ],
     "category": "Music",
     "publisher": "Vanguard Arts SRL",
     "copyright": "© Vanguard Arts SRL",
@@ -48,7 +58,23 @@
     "homepage": "https://vanguardarts.vip",
     "fileAssociations": [
       {
-        "ext": ["mp3", "flac", "ogg", "oga", "opus", "m4a", "mp4", "m4b", "aac", "wav", "aif", "aiff", "wv", "ape", "caf"],
+        "ext": [
+          "mp3",
+          "flac",
+          "ogg",
+          "oga",
+          "opus",
+          "m4a",
+          "mp4",
+          "m4b",
+          "aac",
+          "wav",
+          "aif",
+          "aiff",
+          "wv",
+          "ape",
+          "caf"
+        ],
         "name": "Audio file",
         "description": "Neutrino audio file",
         "role": "Viewer"
@@ -64,6 +90,18 @@
     "macOS": {
       "minimumSystemVersion": "13.0",
       "signingIdentity": "-"
+    },
+    "createUpdaterArtifacts": true
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDQyRjhDMDcxOTZEQUREMTcKUldRWDNkcVdjY0Q0UW9WLzBydlBXOEdQdXRCN3c3d2hBZzFkbExZSmdRQ0Fwckl4MzYxMW1hNHMK",
+      "endpoints": [
+        "https://github.com/VanguardArts/neutrino/releases/latest/download/latest.json"
+      ],
+      "windows": {
+        "installMode": "passive"
+      }
     }
   }
 }

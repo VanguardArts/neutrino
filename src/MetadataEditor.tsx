@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Button } from './ui/button';
 import { cn } from './lib/utils';
 import { trackMetadata, writeTrackMetadata } from './tauri';
+import { errorMessage } from './lib/errors';
 import type { EditableTags, Track, TrackMetadata } from './types';
 import { PencilIcon, TagIcon, XIcon } from './icons';
 
@@ -71,7 +72,7 @@ export function MetadataEditor({
         setEdits(m.editable);
       })
       .catch((e) => {
-        if (!cancelled) setError(String(e));
+        if (!cancelled) setError(errorMessage(e));
       });
     return () => {
       cancelled = true;
@@ -95,7 +96,7 @@ export function MetadataEditor({
       onSaved();
       onClose();
     } catch (e) {
-      setError(String(e));
+      setError(errorMessage(e));
       setSaving(false);
     }
   };
@@ -111,11 +112,18 @@ export function MetadataEditor({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="flex max-h-[85vh] w-full max-w-lg flex-col overflow-hidden rounded-lg border bg-card text-foreground shadow-xl">
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="tag-editor-title"
+        className="flex max-h-[85vh] w-full max-w-lg flex-col overflow-hidden rounded-lg border bg-card text-foreground shadow-xl"
+      >
         <div className="flex items-center gap-2 border-b px-4 py-3">
           <TagIcon size={16} className="text-primary" />
           <div className="min-w-0 flex-1">
-            <div className="text-sm font-medium">Edit tags</div>
+            <div id="tag-editor-title" className="text-sm font-medium">
+              Edit tags
+            </div>
             <div className="truncate text-xs text-muted-foreground">{track.fileName}</div>
           </div>
           <button
@@ -155,10 +163,7 @@ export function MetadataEditor({
                 {FIELDS.map((f) => (
                   <label
                     key={f.key}
-                    className={cn(
-                      'block',
-                      f.key === 'comment' && 'sm:col-span-2',
-                    )}
+                    className={cn('block', f.key === 'comment' && 'sm:col-span-2')}
                   >
                     <span className="caption">{f.label}</span>
                     <input

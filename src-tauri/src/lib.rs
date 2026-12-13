@@ -9,8 +9,10 @@ mod audio;
 mod commands;
 mod decoder;
 mod eq;
+mod error;
 mod media;
 mod metadata;
+mod paths;
 mod playlist;
 mod spectrum;
 mod store;
@@ -31,11 +33,16 @@ pub(crate) struct PendingFiles(Mutex<Vec<String>>);
 
 /// Returns true when `arg` looks like an audio file path (by extension).
 fn is_audio_arg(arg: &str) -> bool {
-    std::path::Path::new(arg)
-        .extension()
-        .and_then(|e| e.to_str())
-        .map(|e| metadata::AUDIO_EXTENSIONS.contains(&e.to_ascii_lowercase().as_str()))
-        .unwrap_or(false)
+    paths::is_audio_path(std::path::Path::new(arg))
+}
+
+/// Picks the audio-file arguments out of an argv tail and makes them absolute
+/// against `cwd` (the working directory of the process that received them).
+fn audio_args(args: impl IntoIterator<Item = String>, cwd: &std::path::Path) -> Vec<String> {
+    args.into_iter()
+        .filter(|a| is_audio_arg(a))
+        .map(|a| paths::absolutize(&a, cwd).to_string_lossy().into_owned())
+        .collect()
 }
 
 /// Registers Neutrino's own commands.
@@ -70,6 +77,7 @@ fn with_commands<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builde
         commands::playlist_rename,
         commands::playlist_get,
         commands::playlist_set_tracks,
+        commands::playlist_add_tracks,
     ])
 }
 
@@ -91,20 +99,19 @@ pub fn run() {
     let builder = tauri::Builder::default();
     let app = with_commands(builder)
         // Must be registered FIRST so it intercepts a second launch's argv.
-        .plugin(tauri_plugin_single_instance::init(
-            |app, argv, _cwd| {
-                let files: Vec<String> = argv
-                    .into_iter()
-                    .skip(1)
-                    .filter(|a| is_audio_arg(a))
-                    .collect();
-                deliver_files(app, files);
-            },
-        ))
+        .plugin(tauri_plugin_single_instance::init(|app, argv, cwd| {
+            // Relative paths are relative to the *second* instance's cwd.
+            let files = audio_args(argv.into_iter().skip(1), std::path::Path::new(&cwd));
+            deliver_files(app, files);
+        }))
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_os::init())
+        // In-app updates from signed GitHub releases (see `plugins.updater` in
+        // tauri.conf.json), and `relaunch()` after installing one.
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_process::init())
         .setup(|app| {
             // The audio engine is opened once, up front, so the first "play"
             // is immediate. The SQLite store opens lazily on first use.
@@ -117,13 +124,14 @@ pub fn run() {
             // Cold-start: files passed on the command line (double-clicking a
             // file when Neutrino is the default handler). The frontend drains
             // this buffer once after mount.
-            let pending: Vec<String> = std::env::args()
-                .skip(1)
-                .filter(|a| is_audio_arg(a))
-                .collect();
+            let cwd = std::env::current_dir().unwrap_or_default();
+            let pending = audio_args(std::env::args().skip(1), &cwd);
             app.manage(PendingFiles(Mutex::new(pending)));
 
-            // OS media keys + Now Playing (MPRIS / SMTC / Now Playing).
+            // OS media keys + Now Playing (MPRIS / SMTC / Now Playing). The
+            // publisher thread and `set_mode` both read the playback mode, so
+            // it must be managed before either can run.
+            app.manage(Mutex::new(crate::media::PlaybackMode::default()));
             crate::media::init(app.handle(), data_dir);
             Ok(())
         })
@@ -153,4 +161,28 @@ pub fn run() {
             let _ = event;
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn audio_args_filters_and_absolutizes() {
+        let cwd = std::env::temp_dir();
+        let abs = cwd.join("b.FLAC").to_string_lossy().into_owned();
+        let got = audio_args(
+            vec![
+                "--flag".to_string(),
+                "a.mp3".to_string(),
+                abs.clone(),
+                "notes.txt".to_string(),
+            ],
+            &cwd,
+        );
+        assert_eq!(
+            got,
+            vec![cwd.join("a.mp3").to_string_lossy().into_owned(), abs]
+        );
+    }
 }

@@ -4,21 +4,18 @@
 //! art from MP3/FLAC/OGG/MP4/AAC/WAV and more, plus duration/channels from the
 //! stream properties — all without a media library dependency.
 
+use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
+use base64::Engine as _;
 use lofty::config::WriteOptions;
 use lofty::file::{AudioFile, TaggedFileExt};
 use lofty::picture::PictureType;
 use lofty::tag::{Accessor, ItemKey, ItemValue, Tag, TagExt};
 
-/// Extensions Neutrino will scan and attempt to read.
-pub const AUDIO_EXTENSIONS: &[&str] = &[
-    "mp3", "flac", "ogg", "oga", "opus", "m4a", "mp4", "m4b", "aac", "wav", "aif", "aiff", "wv",
-    "ape", "caf",
-];
+use crate::paths::is_audio_path as is_audio;
 
 #[derive(Debug, Clone, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -34,17 +31,23 @@ pub struct Track {
     pub duration_secs: f64,
 }
 
-fn is_audio(path: &Path) -> bool {
-    path.extension()
-        .and_then(|e| e.to_str())
-        .map(|e| AUDIO_EXTENSIONS.contains(&e.to_ascii_lowercase().as_str()))
-        .unwrap_or(false)
-}
-
 /// Recursively collects audio files under `dir`. Unreadable entries are skipped.
+///
+/// Symlinked directories are followed, but each directory is entered at most
+/// once (by canonical path), so a link back to an ancestor cannot make the
+/// scan loop forever.
 pub fn collect_audio_files(dir: &Path, out: &mut Vec<PathBuf>) -> Result<(), String> {
+    let mut visited: HashSet<PathBuf> = HashSet::new();
     let mut stack = vec![dir.to_path_buf()];
     while let Some(current) = stack.pop() {
+        // A directory that cannot be canonicalized (vanished mid-scan,
+        // permission denied) is skipped like any other unreadable entry.
+        let Ok(canonical) = fs::canonicalize(&current) else {
+            continue;
+        };
+        if !visited.insert(canonical) {
+            continue;
+        }
         let entries = match fs::read_dir(&current) {
             Ok(e) => e,
             Err(_) => continue,
@@ -62,7 +65,9 @@ pub fn collect_audio_files(dir: &Path, out: &mut Vec<PathBuf>) -> Result<(), Str
 }
 
 fn first_string(value: Option<&str>) -> Option<String> {
-    value.map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
+    value
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
 }
 
 /// Reads a single track's metadata. Falls back to the file name for the title.
@@ -85,7 +90,15 @@ pub fn read_track(path: &Path) -> Track {
                 let duration = tagged.properties().duration();
                 (title, artist, album, genre, year, track_number, duration)
             }
-            Err(_) => (None, None, None, None, None, None, std::time::Duration::ZERO),
+            Err(_) => (
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                std::time::Duration::ZERO,
+            ),
         };
 
     Track {
@@ -216,16 +229,34 @@ pub fn read_metadata(path: &str) -> Result<TrackMetadata, String> {
         .unwrap_or_default();
 
     let editable = EditableTags {
-        title: tag.map(|t| t.title()).flatten().map(|s| s.into_owned()).unwrap_or_default(),
-        artist: tag.map(|t| t.artist()).flatten().map(|s| s.into_owned()).unwrap_or_default(),
+        title: tag
+            .and_then(|t| t.title())
+            .map(|s| s.into_owned())
+            .unwrap_or_default(),
+        artist: tag
+            .and_then(|t| t.artist())
+            .map(|s| s.into_owned())
+            .unwrap_or_default(),
         album_artist: tag
             .and_then(|t| t.get_string(&ItemKey::AlbumArtist))
             .unwrap_or_default()
             .to_string(),
-        album: tag.map(|t| t.album()).flatten().map(|s| s.into_owned()).unwrap_or_default(),
-        genre: tag.map(|t| t.genre()).flatten().map(|s| s.into_owned()).unwrap_or_default(),
-        year: tag.and_then(|t| t.year()).map(|y| y.to_string()).unwrap_or_default(),
-        track: match (tag.and_then(|t| t.track()), tag.and_then(|t| t.track_total())) {
+        album: tag
+            .and_then(|t| t.album())
+            .map(|s| s.into_owned())
+            .unwrap_or_default(),
+        genre: tag
+            .and_then(|t| t.genre())
+            .map(|s| s.into_owned())
+            .unwrap_or_default(),
+        year: tag
+            .and_then(|t| t.year())
+            .map(|y| y.to_string())
+            .unwrap_or_default(),
+        track: match (
+            tag.and_then(|t| t.track()),
+            tag.and_then(|t| t.track_total()),
+        ) {
             (Some(n), Some(t)) => format!("{n}/{t}"),
             (Some(n), None) => n.to_string(),
             _ => String::new(),
@@ -240,8 +271,7 @@ pub fn read_metadata(path: &str) -> Result<TrackMetadata, String> {
             .unwrap_or_default()
             .to_string(),
         comment: tag
-            .map(|t| t.comment())
-            .flatten()
+            .and_then(|t| t.comment())
             .map(|s| s.into_owned())
             .unwrap_or_default(),
     };
@@ -380,7 +410,9 @@ fn embedded_artwork(path: &str) -> Result<Option<(Vec<u8>, &'static str)>, Strin
         .find(|p| p.pic_type() == PictureType::CoverFront)
         .or_else(|| pictures.first());
 
-    let Some(picture) = picture else { return Ok(None) };
+    let Some(picture) = picture else {
+        return Ok(None);
+    };
     let data = picture.data().to_vec();
     if data.is_empty() {
         return Ok(None);
@@ -453,16 +485,179 @@ pub fn read_replay_gain(path: &str) -> Result<ReplayGainInfo, String> {
     let album_gain_db = tag
         .get_string(&ItemKey::ReplayGainAlbumGain)
         .and_then(parse_replay_gain_db);
-    Ok(ReplayGainInfo { track_gain_db, album_gain_db })
+    Ok(ReplayGainInfo {
+        track_gain_db,
+        album_gain_db,
+    })
 }
 
 /// Scans a directory tree and returns all tracks, sorted by path.
-pub fn scan_folder(dir: &str) -> Result<Vec<Track>, String> {
-    let root = PathBuf::from(dir);
+pub fn scan_folder(root: &Path) -> Result<Vec<Track>, String> {
     let mut files = Vec::new();
-    collect_audio_files(&root, &mut files)?;
+    collect_audio_files(root, &mut files)?;
     files.sort();
 
     let tracks = files.iter().map(|p| read_track(p)).collect();
     Ok(tracks)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::paths::test_util::TempDir;
+
+    /// A tiny valid 8 kHz mono 16-bit WAV (0.1 s of silence).
+    fn tiny_wav() -> Vec<u8> {
+        let data = vec![0u8; 1600];
+        let mut wav = Vec::new();
+        wav.extend_from_slice(b"RIFF");
+        wav.extend_from_slice(&(36 + data.len() as u32).to_le_bytes());
+        wav.extend_from_slice(b"WAVEfmt ");
+        wav.extend_from_slice(&16u32.to_le_bytes());
+        wav.extend_from_slice(&1u16.to_le_bytes());
+        wav.extend_from_slice(&1u16.to_le_bytes());
+        wav.extend_from_slice(&8000u32.to_le_bytes());
+        wav.extend_from_slice(&16000u32.to_le_bytes());
+        wav.extend_from_slice(&2u16.to_le_bytes());
+        wav.extend_from_slice(&16u16.to_le_bytes());
+        wav.extend_from_slice(b"data");
+        wav.extend_from_slice(&(data.len() as u32).to_le_bytes());
+        wav.extend_from_slice(&data);
+        wav
+    }
+
+    #[test]
+    fn parse_pair_handles_number_and_total() {
+        assert_eq!(parse_pair("3"), Some((3, None)));
+        assert_eq!(parse_pair(" 3 / 12 "), Some((3, Some(12))));
+        assert_eq!(parse_pair(""), None);
+        assert_eq!(parse_pair("a/2"), None);
+        assert_eq!(parse_pair("2/b"), None);
+        assert_eq!(parse_pair("-1"), None);
+    }
+
+    #[test]
+    fn parse_replay_gain_db_variants() {
+        assert_eq!(parse_replay_gain_db("-7.20 dB"), Some(-7.2));
+        assert_eq!(parse_replay_gain_db("+1.5dB"), Some(1.5));
+        assert_eq!(parse_replay_gain_db("0.0"), Some(0.0));
+        assert_eq!(parse_replay_gain_db("  -3 db  "), Some(-3.0));
+        assert_eq!(parse_replay_gain_db("dB"), None);
+        assert_eq!(parse_replay_gain_db(""), None);
+        assert_eq!(parse_replay_gain_db("--1"), None);
+    }
+
+    #[test]
+    fn mime_sniffing() {
+        assert_eq!(mime_from_bytes(b"\x89PNG\r\n\x1a\nrest"), "image/png");
+        assert_eq!(mime_from_bytes(b"\xff\xd8\xff\xe0"), "image/jpeg");
+        assert_eq!(mime_from_bytes(b"GIF89a"), "image/gif");
+        assert_eq!(mime_from_bytes(b"??"), "image/jpeg"); // default
+        assert_eq!(mime_from_bytes(b""), "image/jpeg");
+    }
+
+    #[test]
+    fn format_labels() {
+        assert_eq!(format_label(Path::new("a.FLAC")), "FLAC");
+        assert_eq!(format_label(Path::new("a.oga")), "Ogg Vorbis");
+        assert_eq!(format_label(Path::new("a.m4b")), "MPEG-4 (AAC)");
+        assert_eq!(format_label(Path::new("a.ape")), "Monkey's Audio");
+        assert_eq!(format_label(Path::new("a.xyz")), "XYZ");
+        assert_eq!(format_label(Path::new("noext")), "");
+    }
+
+    #[test]
+    fn read_track_falls_back_to_file_stem() {
+        let t = TempDir::new("meta-fallback");
+        let f = t.path().join("My Song.mp3");
+        std::fs::write(&f, b"not audio").unwrap();
+        let tr = read_track(&f);
+        assert_eq!(tr.title, "My Song");
+        assert_eq!(tr.file_name, "My Song.mp3");
+        assert_eq!(tr.artist, None);
+        assert_eq!(tr.duration_secs, 0.0);
+    }
+
+    #[test]
+    fn scan_finds_audio_recursively_sorted_and_ignores_other_files() {
+        let t = TempDir::new("meta-scan");
+        let root = t.path();
+        std::fs::create_dir_all(root.join("b/c")).unwrap();
+        for f in ["b/c/2.flac", "a.mp3", "b/1.OGG", "cover.jpg", "notes.txt"] {
+            std::fs::write(root.join(f), b"x").unwrap();
+        }
+        let got: Vec<String> = scan_folder(root)
+            .unwrap()
+            .into_iter()
+            .map(|t| t.file_name)
+            .collect();
+        assert_eq!(got, vec!["a.mp3", "1.OGG", "2.flac"]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn scan_survives_symlink_loops() {
+        let t = TempDir::new("meta-loop");
+        let root = t.path();
+        std::fs::create_dir_all(root.join("album")).unwrap();
+        std::fs::write(root.join("album/1.mp3"), b"x").unwrap();
+        // album/loop -> .. (the root), and a second link to the same album.
+        std::os::unix::fs::symlink(root, root.join("album/loop")).unwrap();
+        std::os::unix::fs::symlink(root.join("album"), root.join("again")).unwrap();
+        let mut files = Vec::new();
+        collect_audio_files(root, &mut files).unwrap();
+        assert_eq!(files.len(), 1, "{files:?}");
+    }
+
+    #[test]
+    fn write_then_read_metadata_round_trips() {
+        let t = TempDir::new("meta-rw");
+        let f = t.path().join("tone.wav");
+        std::fs::write(&f, tiny_wav()).unwrap();
+        let p = f.to_str().unwrap();
+
+        let edits = EditableTags {
+            title: "  Title  ".into(),
+            artist: "Artist".into(),
+            album: "Album".into(),
+            year: "2024".into(),
+            track: "3/12".into(),
+            ..Default::default()
+        };
+        write_metadata(p, edits).unwrap();
+
+        let m = read_metadata(p).unwrap();
+        assert_eq!(m.format, "WAV");
+        assert_eq!(m.sample_rate, Some(8000));
+        assert_eq!(m.channels, Some(1));
+        assert_eq!(m.editable.title, "Title"); // trimmed
+        assert_eq!(m.editable.artist, "Artist");
+        assert_eq!(m.editable.album, "Album");
+        assert_eq!(m.editable.year, "2024");
+        assert_eq!(m.editable.track, "3/12");
+
+        let tr = read_track(&f);
+        assert_eq!(tr.title, "Title");
+        assert_eq!(tr.track_number, Some(3));
+        assert!((tr.duration_secs - 0.1).abs() < 0.01);
+
+        // Clearing a field removes it.
+        let edits = EditableTags {
+            title: "Title".into(),
+            ..Default::default()
+        };
+        write_metadata(p, edits).unwrap();
+        let m = read_metadata(p).unwrap();
+        assert_eq!(m.editable.artist, "");
+        assert_eq!(m.editable.track, "");
+    }
+
+    #[test]
+    fn reading_a_vanished_file_errors() {
+        let t = TempDir::new("meta-gone");
+        let p = t.path().join("gone.flac");
+        assert!(read_metadata(p.to_str().unwrap()).is_err());
+        assert!(read_artwork(p.to_str().unwrap()).is_err());
+        assert!(read_replay_gain(p.to_str().unwrap()).is_err());
+    }
 }

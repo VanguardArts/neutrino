@@ -62,8 +62,15 @@ jobs:
         uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # Signs the updater artifacts (bundle.createUpdaterArtifacts). The
+          # public half lives in tauri.conf.json → plugins.updater.pubkey.
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
           tagName: ${{ github.ref_name }}
+          # Publishes latest.json, which the in-app updater reads from
+          # releases/latest/download/latest.json.
+          includeUpdaterJson: true
           releaseName: 'Neutrino v__VERSION__'
           releaseBody: |
             See the assets below to download and install Neutrino for your platform.
@@ -71,6 +78,8 @@ jobs:
             - **Windows** — `.msi` or `-setup.exe`
             - **macOS** — `.dmg` (universal: Intel + Apple Silicon)
             - **Linux** — `.AppImage`, `.deb`, or `.rpm`
+
+            Already running Neutrino 0.4 or later? Use the **Update** button in the app.
           releaseDraft: false
           prerelease: false
           args: ${{ matrix.args }}

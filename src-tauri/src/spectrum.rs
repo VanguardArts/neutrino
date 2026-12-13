@@ -45,9 +45,19 @@ pub struct Analyzer {
 
 struct Inner {
     sample_rate: u32,
+    /// Circular buffer of the last `FFT_SIZE` mono samples.
     window: Vec<f32>,
     window_pos: usize,
-    wave_hist: Vec<f32>,
+    /// Precomputed Hann coefficients (computing 2 048 `cos()` per hop on the
+    /// audio thread was wasted work).
+    hann: Vec<f32>,
+    /// Band edges for `sample_rate`, recomputed only on `reset`.
+    edges: [(usize, usize); BANDS],
+    /// Circular buffer of the last `WAVE` samples for the oscilloscope.
+    /// (Was a `Vec` with `remove(0)`: O(WAVE) per sample on the audio thread.)
+    wave_ring: Vec<f32>,
+    wave_pos: usize,
+    wave_len: usize,
     fft: Arc<dyn rustfft::Fft<f32>>,
     buf: Vec<Complex<f32>>,
     bands: Vec<f32>,
@@ -65,7 +75,11 @@ impl Analyzer {
                 sample_rate: 0,
                 window: vec![0.0; FFT_SIZE],
                 window_pos: 0,
-                wave_hist: Vec::with_capacity(WAVE),
+                hann: hann_window(FFT_SIZE),
+                edges: [(0, 0); BANDS],
+                wave_ring: vec![0.0; WAVE],
+                wave_pos: 0,
+                wave_len: 0,
                 fft,
                 buf: vec![Complex::new(0.0, 0.0); FFT_SIZE],
                 bands: vec![0.0; BANDS],
@@ -80,9 +94,14 @@ impl Analyzer {
     pub fn reset(&self, sample_rate: u32) {
         let mut g = self.inner.lock().expect("spectrum lock poisoned");
         g.sample_rate = sample_rate;
+        if sample_rate > 0 {
+            g.edges = band_edges(sample_rate);
+        }
         g.window.fill(0.0);
         g.window_pos = 0;
-        g.wave_hist.clear();
+        g.wave_ring.fill(0.0);
+        g.wave_pos = 0;
+        g.wave_len = 0;
         g.bands.fill(0.0);
         g.wave.fill(0.0);
         g.bass = 0.0;
@@ -96,10 +115,10 @@ impl Analyzer {
         let pos = g.window_pos;
         g.window[pos] = s;
         g.window_pos = (pos + 1) % FFT_SIZE;
-        if g.wave_hist.len() >= WAVE {
-            g.wave_hist.remove(0);
-        }
-        g.wave_hist.push(s);
+        let wp = g.wave_pos;
+        g.wave_ring[wp] = s;
+        g.wave_pos = (wp + 1) % WAVE;
+        g.wave_len = (g.wave_len + 1).min(WAVE);
         g.pending += 1;
         if g.pending >= HOP {
             g.pending = 0;
@@ -119,6 +138,13 @@ impl Analyzer {
     }
 }
 
+/// Symmetric Hann window of length `n`.
+fn hann_window(n: usize) -> Vec<f32> {
+    (0..n)
+        .map(|i| 0.5 * (1.0 - (2.0 * std::f32::consts::PI * i as f32 / (n - 1) as f32).cos()))
+        .collect()
+}
+
 /// Log-spaced band edges (in FFT bins) from ~30 Hz to ~15 kHz.
 fn band_edges(sample_rate: u32) -> [(usize, usize); BANDS] {
     let bin_hz = sample_rate as f64 / FFT_SIZE as f64;
@@ -128,13 +154,12 @@ fn band_edges(sample_rate: u32) -> [(usize, usize); BANDS] {
         .max(lo + 1);
     let mut edges = [(0usize, 0usize); BANDS];
     let mut prev = lo;
-    for b in 0..BANDS {
-        let ratio = hi as f64 / lo as f64;
-        let end =
-            (lo as f64 * ratio.powf((b + 1) as f64 / BANDS as f64)).round() as usize;
+    let ratio = hi as f64 / lo as f64;
+    for (b, edge) in edges.iter_mut().enumerate() {
+        let end = (lo as f64 * ratio.powf((b + 1) as f64 / BANDS as f64)).round() as usize;
         let start = prev;
         let stop = (start + 1).max(end).min(FFT_SIZE / 2);
-        edges[b] = (start, stop);
+        *edge = (start, stop);
         prev = stop;
     }
     edges
@@ -209,33 +234,47 @@ fn analyze(g: &mut Inner) {
     }
     // Reorder the circular window into oldest→newest and apply a Hann window.
     let n = FFT_SIZE;
-    for i in 0..n {
-        let idx = (g.window_pos + i) % n;
-        let w = 0.5 * (1.0 - (2.0 * std::f32::consts::PI * i as f32 / (n - 1) as f32).cos());
-        g.buf[i] = Complex::new(g.window[idx] * w, 0.0);
+    let Inner {
+        window,
+        window_pos,
+        hann,
+        buf,
+        ..
+    } = g;
+    for (i, slot) in buf.iter_mut().enumerate() {
+        let idx = (*window_pos + i) % n;
+        *slot = Complex::new(window[idx] * hann[i], 0.0);
     }
     g.fft.process(&mut g.buf);
 
-    let edges = band_edges(g.sample_rate);
+    let edges = g.edges;
     for (b, (start, stop)) in edges.iter().enumerate() {
-        let mut m = 0.0f32;
-        for k in *start..*stop {
-            let mag = g.buf[k].norm();
-            if mag > m {
-                m = mag;
-            }
-        }
+        let m = g.buf[*start..*stop]
+            .iter()
+            .map(|c| c.norm())
+            .fold(0.0f32, f32::max);
         // Hann + full-scale sine peaks near FFT_SIZE/4; normalize to ~0..1.
         let v = (m / (FFT_SIZE as f32 / 4.0)).sqrt();
         g.bands[b] = v.clamp(0.0, 1.0);
     }
 
     // Time-domain trace (most recent WAVE samples, oldest first).
-    let hist = &g.wave_hist;
-    let start = hist.len().saturating_sub(WAVE);
-    g.wave.fill(0.0);
-    for (i, v) in hist[start..].iter().enumerate() {
-        g.wave[i] = *v;
+    // (Same layout as before: oldest first, zero-padded at the end when
+    // fewer than WAVE samples have arrived.)
+    let Inner {
+        wave_ring,
+        wave_pos,
+        wave_len,
+        wave,
+        ..
+    } = g;
+    wave.fill(0.0);
+    if *wave_len < WAVE {
+        wave[..*wave_len].copy_from_slice(&wave_ring[..*wave_len]);
+    } else {
+        let tail = WAVE - *wave_pos;
+        wave[..tail].copy_from_slice(&wave_ring[*wave_pos..]);
+        wave[tail..].copy_from_slice(&wave_ring[..*wave_pos]);
     }
 
     // Bass = mean of the lowest few bands.
@@ -246,4 +285,134 @@ fn analyze(g: &mut Inner) {
         sum += *v;
     }
     g.bass = (sum / low as f32).clamp(0.0, 1.0);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rodio::buffer::SamplesBuffer;
+    use std::f32::consts::PI;
+
+    #[test]
+    fn hann_window_shape() {
+        let w = hann_window(FFT_SIZE);
+        assert_eq!(w.len(), FFT_SIZE);
+        assert!(w[0].abs() < 1e-6);
+        assert!(w[FFT_SIZE - 1].abs() < 1e-6);
+        // Symmetric, peak 1.0 in the middle, all within [0, 1].
+        for i in 0..FFT_SIZE / 2 {
+            assert!(
+                (w[i] - w[FFT_SIZE - 1 - i]).abs() < 1e-5,
+                "asymmetric at {i}"
+            );
+        }
+        let peak = w.iter().cloned().fold(0.0f32, f32::max);
+        assert!((peak - 1.0).abs() < 1e-5);
+        assert!(w.iter().all(|&v| (0.0..=1.0).contains(&v)));
+    }
+
+    #[test]
+    fn band_edges_are_contiguous_and_in_range() {
+        for rate in [8_000u32, 22_050, 44_100, 48_000, 96_000, 192_000] {
+            let e = band_edges(rate);
+            for (b, &(start, stop)) in e.iter().enumerate() {
+                assert!(start < stop || stop == FFT_SIZE / 2, "rate {rate} band {b}");
+                assert!(stop <= FFT_SIZE / 2, "rate {rate} band {b}");
+                if b > 0 {
+                    assert_eq!(start, e[b - 1].1, "gap at rate {rate} band {b}");
+                }
+            }
+            assert!(e[0].0 >= 1, "DC bin must be excluded");
+        }
+    }
+
+    fn sine(freq: f32, rate: u32, n: usize, amp: f32) -> impl Iterator<Item = f32> {
+        (0..n).map(move |i| (2.0 * PI * freq * i as f32 / rate as f32).sin() * amp)
+    }
+
+    #[test]
+    fn a_sine_peaks_in_the_band_containing_its_frequency() {
+        let rate = 44_100;
+        let a = Analyzer::new();
+        a.reset(rate);
+        for s in sine(1000.0, rate, FFT_SIZE * 2, 0.9) {
+            a.push(s);
+        }
+        let f = a.frame();
+        assert_eq!(f.sample_rate, rate);
+        let (peak_band, peak) =
+            f.bands.iter().enumerate().fold(
+                (0, 0.0f32),
+                |acc, (i, &v)| if v > acc.1 { (i, v) } else { acc },
+            );
+        let bin = (1000.0 / (rate as f32 / FFT_SIZE as f32)).round() as usize;
+        let (start, stop) = band_edges(rate)[peak_band];
+        assert!(
+            (start..stop).contains(&bin) || start.abs_diff(bin) <= 1 || stop.abs_diff(bin) <= 1,
+            "peak band {peak_band} = {start}..{stop}, expected bin {bin}"
+        );
+        assert!(peak > 0.5, "peak {peak}");
+        assert!(f.bands.iter().all(|v| (0.0..=1.0).contains(v)));
+        assert!(
+            f.bass < 0.2,
+            "1 kHz should not register as bass: {}",
+            f.bass
+        );
+    }
+
+    #[test]
+    fn silence_and_unconfigured_analyzer_produce_zeros() {
+        let a = Analyzer::new();
+        for _ in 0..HOP * 2 {
+            a.push(0.5); // sample_rate 0 → no analysis
+        }
+        let f = a.frame();
+        assert!(f.bands.iter().all(|&v| v == 0.0));
+        assert_eq!(f.sample_rate, 0);
+
+        a.reset(48_000);
+        for _ in 0..HOP * 2 {
+            a.push(0.0);
+        }
+        let f = a.frame();
+        assert!(f.bands.iter().all(|&v| v == 0.0));
+        assert_eq!(f.bass, 0.0);
+    }
+
+    #[test]
+    fn wave_is_the_latest_samples_oldest_first() {
+        let a = Analyzer::new();
+        a.reset(44_100);
+        let input: Vec<f32> = (0..HOP * 3)
+            .map(|i| ((i % 997) as f32 / 997.0) * 2.0 - 1.0)
+            .collect();
+        for &s in &input {
+            a.push(s);
+        }
+        let f = a.frame();
+        assert_eq!(f.wave.len(), WAVE);
+        assert_eq!(&f.wave[..], &input[input.len() - WAVE..]);
+    }
+
+    #[test]
+    fn push_clamps_out_of_range_samples() {
+        let a = Analyzer::new();
+        a.reset(44_100);
+        for _ in 0..HOP {
+            a.push(5.0);
+        }
+        assert!(a.frame().wave.iter().all(|&v| v == 1.0));
+    }
+
+    #[test]
+    fn tap_source_passes_samples_through_and_downmixes() {
+        let a = Analyzer::new();
+        a.reset(8_000);
+        // Stereo: L = 0.5 FS, R = -0.5 FS → mono 0.
+        let samples: Vec<i16> = (0..HOP * 2).flat_map(|_| [16_384i16, -16_384]).collect();
+        let src = SamplesBuffer::new(2, 8_000, samples.clone());
+        let out: Vec<i16> = TapSource::new(src, a.clone()).collect();
+        assert_eq!(out, samples);
+        assert!(a.frame().wave.iter().all(|&v| v == 0.0));
+    }
 }
