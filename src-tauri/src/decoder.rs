@@ -29,7 +29,7 @@ use rodio::Source;
 use symphonia::core::audio::{AudioBufferRef, SampleBuffer, SignalSpec};
 use symphonia::core::codecs::{Decoder as CodecDecoder, DecoderOptions, CODEC_TYPE_NULL};
 use symphonia::core::errors::Error as SymphoniaError;
-use symphonia::core::formats::{FormatOptions, FormatReader, SeekMode, SeekTo, SeekedTo};
+use symphonia::core::formats::{FormatOptions, FormatReader, Packet, SeekMode, SeekTo, SeekedTo};
 use symphonia::core::io::MediaSourceStream;
 use symphonia::core::meta::MetadataOptions;
 use symphonia::core::probe::Hint;
@@ -130,6 +130,10 @@ pub struct SymphoniaDecoder {
     total_duration: Option<Time>,
     buffer: SampleBuffer<i16>,
     spec: SignalSpec,
+    /// The audio track being decoded. Containers can interleave packets from
+    /// other tracks (video, cover art, chapters, a second audio stream), and
+    /// those must never reach this track's codec.
+    track_id: u32,
 }
 
 /// A boxed seek error we can stuff into [`rodio::source::SeekError::Other`].
@@ -205,6 +209,7 @@ impl SymphoniaDecoder {
                         total_duration,
                         buffer,
                         spec,
+                        track_id,
                     });
                 }
                 Err(SymphoniaError::DecodeError(_)) => {
@@ -219,13 +224,20 @@ impl SymphoniaDecoder {
         Err("no decodable audio found".to_string())
     }
 
+    /// The next packet that belongs to our track.
+    fn next_track_packet(&mut self) -> Result<Packet, SymphoniaError> {
+        loop {
+            let packet = self.format.next_packet()?;
+            if packet.track_id() == self.track_id {
+                return Ok(packet);
+            }
+        }
+    }
+
     fn refine_position(&mut self, seek_res: SeekedTo) -> Result<(), SeekError> {
-        let mut samples_to_pass = seek_res.required_ts - seek_res.actual_ts;
+        let mut samples_to_pass = seek_res.required_ts.saturating_sub(seek_res.actual_ts);
         let packet = loop {
-            let candidate = self
-                .format
-                .next_packet()
-                .map_err(|e| other(e.to_string()))?;
+            let candidate = self.next_track_packet().map_err(|e| other(e.to_string()))?;
             if candidate.dur() > samples_to_pass {
                 break candidate;
             } else {
@@ -236,10 +248,7 @@ impl SymphoniaDecoder {
         let mut decoded = self.decoder.decode(&packet);
         for _ in 0..MAX_DECODE_RETRIES {
             if decoded.is_err() {
-                let packet = self
-                    .format
-                    .next_packet()
-                    .map_err(|e| other(e.to_string()))?;
+                let packet = self.next_track_packet().map_err(|e| other(e.to_string()))?;
                 decoded = self.decoder.decode(&packet);
             }
         }
@@ -271,8 +280,16 @@ fn skip_back_a_tiny_bit(
 ) -> Time {
     frac -= 0.0001;
     if frac < 0.0 {
-        seconds = seconds.saturating_sub(1);
-        frac = 1.0 - frac;
+        if seconds == 0 {
+            // Can't go before the start.
+            return Time {
+                seconds: 0,
+                frac: 0.0,
+            };
+        }
+        seconds -= 1;
+        // Borrow one second: frac is negative here, so 1.0 + frac ∈ [0.9999, 1).
+        frac += 1.0;
     }
     Time { seconds, frac }
 }
@@ -320,7 +337,7 @@ impl Source for SymphoniaDecoder {
                 SeekMode::Accurate,
                 SeekTo::Time {
                     time,
-                    track_id: None,
+                    track_id: Some(self.track_id),
                 },
             )
             .map_err(|e| other(e.to_string()))?;
@@ -338,11 +355,13 @@ impl Iterator for SymphoniaDecoder {
     #[inline]
     fn next(&mut self) -> Option<i16> {
         if self.current_frame_offset >= self.buffer.len() {
-            let packet = self.format.next_packet().ok()?;
+            // End of stream, an I/O error (e.g. the file vanished mid-read),
+            // or too many consecutive bad packets all end the track cleanly.
+            let packet = self.next_track_packet().ok()?;
             let mut decoded = self.decoder.decode(&packet);
             for _ in 0..MAX_DECODE_RETRIES {
                 if decoded.is_err() {
-                    let packet = self.format.next_packet().ok()?;
+                    let packet = self.next_track_packet().ok()?;
                     decoded = self.decoder.decode(&packet);
                 }
             }
@@ -524,4 +543,150 @@ fn ape_pcm_to_i16(
     }
 
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn skip_back_borrows_a_second_with_a_valid_fraction() {
+        let t = skip_back_a_tiny_bit(Time {
+            seconds: 10,
+            frac: 0.5,
+        });
+        assert_eq!(t.seconds, 10);
+        assert!((t.frac - 0.4999).abs() < 1e-9);
+
+        let t = skip_back_a_tiny_bit(Time {
+            seconds: 10,
+            frac: 0.0,
+        });
+        assert_eq!(t.seconds, 9);
+        assert!(t.frac >= 0.0 && t.frac < 1.0, "frac = {}", t.frac);
+        assert!((t.frac - 0.9999).abs() < 1e-9);
+
+        let t = skip_back_a_tiny_bit(Time {
+            seconds: 0,
+            frac: 0.0,
+        });
+        assert_eq!((t.seconds, t.frac), (0, 0.0));
+    }
+
+    #[test]
+    fn ape_pcm_conversion_per_bit_depth() {
+        // 8-bit unsigned: 0x80 is silence.
+        assert_eq!(
+            ape_pcm_to_i16(&[0x80, 0xFF, 0x00], 8, false).unwrap(),
+            vec![0, 127 * 256, -128 * 256]
+        );
+        // 8-bit signed.
+        assert_eq!(
+            ape_pcm_to_i16(&[0x01, 0xFF], 8, true).unwrap(),
+            vec![256, -256]
+        );
+        // 16-bit little endian.
+        assert_eq!(
+            ape_pcm_to_i16(&[0x34, 0x12, 0xFF, 0xFF], 16, false).unwrap(),
+            vec![0x1234, -1]
+        );
+        // 24-bit: top 16 bits, sign-extended.
+        assert_eq!(
+            ape_pcm_to_i16(&[0x00, 0x34, 0x12, 0x00, 0x00, 0x80], 24, false).unwrap(),
+            vec![0x1234, i16::MIN]
+        );
+        // 32-bit: top 16 bits.
+        assert_eq!(
+            ape_pcm_to_i16(&[0, 0, 0x34, 0x12], 32, false).unwrap(),
+            vec![0x1234]
+        );
+    }
+
+    #[test]
+    fn ape_pcm_rejects_malformed_input() {
+        assert!(ape_pcm_to_i16(&[0, 0, 0], 16, false).is_err()); // not a multiple
+        assert!(ape_pcm_to_i16(&[0], 4, false).is_err()); // bps rounds to 0
+        assert!(ape_pcm_to_i16(&[0; 5], 40, false).is_err()); // unsupported depth
+    }
+
+    #[test]
+    fn wavpack_audio_strips_leading_and_trailing_tags() {
+        let mut file = b"ID3junk".to_vec();
+        file.extend_from_slice(b"wvpk-block-1-wvpk-block-2");
+        file.extend_from_slice(b"APETAGEX-footer");
+        assert_eq!(wavpack_audio(&file), b"wvpk-block-1-wvpk-block-2");
+        // No tags: unchanged.
+        assert_eq!(wavpack_audio(b"wvpkdata"), b"wvpkdata");
+        // No magic at all: whole input (the decoder will report the error).
+        assert_eq!(wavpack_audio(b"garbage"), b"garbage");
+    }
+
+    #[test]
+    fn decoder_reports_missing_and_garbage_files_as_errors() {
+        let t = crate::paths::test_util::TempDir::new("decoder");
+        let missing = t.path().join("gone.flac");
+        assert!(Decoder::new(missing.to_str().unwrap()).is_err());
+        for ext in ["flac", "mp3", "opus", "wv", "ape"] {
+            let f = t.path().join(format!("junk.{ext}"));
+            std::fs::write(&f, b"definitely not audio").unwrap();
+            assert!(
+                Decoder::new(f.to_str().unwrap()).is_err(),
+                "garbage .{ext} must fail cleanly, not panic"
+            );
+        }
+    }
+
+    #[test]
+    fn decodes_a_generated_wav_and_seeks() {
+        // 0.5 s of 8 kHz stereo 16-bit PCM: left = +1000, right = -1000.
+        let rate = 8_000u32;
+        let frames = rate / 2;
+        let mut data = Vec::new();
+        for _ in 0..frames {
+            data.extend_from_slice(&1000i16.to_le_bytes());
+            data.extend_from_slice(&(-1000i16).to_le_bytes());
+        }
+        let mut wav = Vec::new();
+        wav.extend_from_slice(b"RIFF");
+        wav.extend_from_slice(&(36 + data.len() as u32).to_le_bytes());
+        wav.extend_from_slice(b"WAVEfmt ");
+        wav.extend_from_slice(&16u32.to_le_bytes());
+        wav.extend_from_slice(&1u16.to_le_bytes()); // PCM
+        wav.extend_from_slice(&2u16.to_le_bytes()); // channels
+        wav.extend_from_slice(&rate.to_le_bytes());
+        wav.extend_from_slice(&(rate * 4).to_le_bytes());
+        wav.extend_from_slice(&4u16.to_le_bytes());
+        wav.extend_from_slice(&16u16.to_le_bytes());
+        wav.extend_from_slice(b"data");
+        wav.extend_from_slice(&(data.len() as u32).to_le_bytes());
+        wav.extend_from_slice(&data);
+
+        let t = crate::paths::test_util::TempDir::new("decoder-wav");
+        let f = t.path().join("tone.wav");
+        std::fs::write(&f, &wav).unwrap();
+
+        let mut d = Decoder::new(f.to_str().unwrap()).unwrap();
+        assert_eq!(d.channels(), 2);
+        assert_eq!(d.sample_rate(), rate);
+        let dur = d.total_duration().unwrap();
+        assert!((dur.as_secs_f64() - 0.5).abs() < 0.01, "{dur:?}");
+        assert_eq!(d.next(), Some(1000));
+        assert_eq!(d.next(), Some(-1000));
+
+        d.try_seek(Duration::from_millis(250)).unwrap();
+        // Channel alignment is preserved after a seek.
+        assert_eq!(d.next(), Some(1000));
+        let rest: Vec<i16> = d.collect();
+        let expected = (frames as usize / 2) * 2 - 1;
+        assert!(
+            rest.len().abs_diff(expected) <= 4,
+            "{} vs {expected}",
+            rest.len()
+        );
+
+        // Seeking to (or past) the end must not error or panic.
+        let mut d = Decoder::new(f.to_str().unwrap()).unwrap();
+        d.try_seek(dur).unwrap();
+        assert!(d.count() < 64);
+    }
 }
