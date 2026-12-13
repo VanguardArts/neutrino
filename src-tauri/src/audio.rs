@@ -11,17 +11,20 @@ use rodio::source::SeekError;
 use rodio::{OutputStream, Sink, Source};
 
 /// `rodio::OutputStream` wraps a `cpal::Stream`, which is marked `!Send`/
-/// `!Sync` via a `PhantomData<*mut ()>`. In practice the stream is only ever
-/// owned by our background audio thread and used from there, and cpal's streams
-/// are thread-safe on every platform we target (Linux/Windows/macOS). We assert
-/// that with an explicit `unsafe impl`, which lets us store the stream in
-/// Tauri's `Send + Sync` managed state.
+/// `!Sync` via a `PhantomData<*mut ()>`. The stream is created once in `setup`
+/// (on the main thread), stored inside `Player`, and then **never accessed
+/// again**. It is only held so the device keeps running, and it is dropped when
+/// the app exits. cpal's own audio callback thread does the work. On the
+/// platforms we target (ALSA, WASAPI, CoreAudio), moving and sharing an
+/// untouched stream handle between threads is sound. We assert that with an
+/// explicit `unsafe impl`, which lets us keep it in Tauri's `Send + Sync`
+/// managed state.
 // The inner stream is deliberately never read: holding it keeps the audio
 // device alive for the lifetime of `Player`.
 #[allow(dead_code)]
 struct OwnedStream(OutputStream);
-// SAFETY: `OutputStream` is only accessed from the audio thread; cpal streams
-// are safe to share across threads on Linux, Windows, and macOS.
+// SAFETY: the wrapped stream is never read or mutated after construction (see
+// above); only its `Drop` runs, once, when `Player` is dropped.
 unsafe impl Send for OwnedStream {}
 unsafe impl Sync for OwnedStream {}
 
@@ -57,7 +60,7 @@ impl ReplayGainMode {
         }
     }
 
-    pub fn from_str(s: &str) -> Option<Self> {
+    pub fn parse(s: &str) -> Option<Self> {
         match s {
             "off" => Some(ReplayGainMode::Off),
             "track" => Some(ReplayGainMode::Track),
@@ -126,6 +129,33 @@ impl<S: Source<Item = i16>> Source for GainSource<S> {
 type TrackSource =
     GainSource<crate::eq::EqualizerSource<crate::spectrum::TapSource<crate::decoder::Decoder>>>;
 
+/// Linear gain for a track: the selected ReplayGain tag plus the pre-amp,
+/// clamped to ±60 dB. Tracks without the selected tag (or mode `Off`) play at
+/// unity gain. The pre-amp applies only together with a tag.
+pub fn replay_gain_factor(
+    mode: ReplayGainMode,
+    tags: crate::metadata::ReplayGainInfo,
+    preamp_db: f32,
+) -> f32 {
+    let gain_db = match mode {
+        ReplayGainMode::Off => None,
+        ReplayGainMode::Track => tags.track_gain_db,
+        ReplayGainMode::Album => tags.album_gain_db,
+    };
+    match gain_db {
+        Some(db) => 10f32.powf((db + preamp_db).clamp(-60.0, 60.0) / 20.0),
+        None => 1.0,
+    }
+}
+
+/// Index (into the append-order queue) of the source the sink is playing.
+/// The sink drops each source once it finishes, so with `queue_len` sources
+/// appended and `sink_len` still queued, the first `queue_len - sink_len` have
+/// finished.
+pub fn audible_index(queue_len: usize, sink_len: usize) -> usize {
+    queue_len.saturating_sub(sink_len)
+}
+
 pub struct Player {
     sink: Sink,
     // `_stream` must stay alive for the audio device to keep producing sound.
@@ -177,15 +207,7 @@ impl Player {
         // linear factor, then apply it as the outermost (last) wrapper so it
         // scales the already-equalized stream.
         let rg = crate::metadata::read_replay_gain(path).unwrap_or_default();
-        let gain_db = match self.replay_gain_mode {
-            ReplayGainMode::Off => None,
-            ReplayGainMode::Track => rg.track_gain_db,
-            ReplayGainMode::Album => rg.album_gain_db,
-        };
-        let factor = match gain_db {
-            Some(db) => 10f32.powf((db + self.replay_gain_preamp).clamp(-60.0, 60.0) / 20.0),
-            None => 1.0,
-        };
+        let factor = replay_gain_factor(self.replay_gain_mode, rg, self.replay_gain_preamp);
         let gain = GainSource::new(eq, factor);
 
         Ok((gain, duration, sample_rate))
@@ -283,7 +305,7 @@ impl Player {
         // The audible source is the (queue.len() - queued)-th one appended; as
         // the sink consumes a source, `sink.len()` decrements and this index
         // advances, which is how gapless transitions are reported.
-        let index = self.queue.len().saturating_sub(queued);
+        let index = audible_index(self.queue.len(), queued);
         let path = self
             .queue
             .get(index)
@@ -305,5 +327,96 @@ impl Player {
             volume: self.sink.volume(),
             queue_depth: queued.saturating_sub(1),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::metadata::ReplayGainInfo;
+    use rodio::buffer::SamplesBuffer;
+
+    fn collect<S: Source<Item = i16>>(s: S) -> Vec<i16> {
+        s.collect()
+    }
+
+    #[test]
+    fn gain_source_scales_and_clamps() {
+        let src = SamplesBuffer::new(1, 44_100, vec![1000i16, -1000, 30_000, -30_000]);
+        assert_eq!(
+            collect(GainSource::new(src, 2.0)),
+            vec![2000, -2000, 32_767, -32_768]
+        );
+        let src = SamplesBuffer::new(1, 44_100, vec![1i16, 2, 3]);
+        assert_eq!(collect(GainSource::new(src, 1.0)), vec![1, 2, 3]);
+        let src = SamplesBuffer::new(1, 44_100, vec![3i16, -3]);
+        assert_eq!(collect(GainSource::new(src, 0.5)), vec![2, -2]); // rounds half away from zero
+    }
+
+    #[test]
+    fn gain_source_forwards_format() {
+        let src = SamplesBuffer::new(2, 48_000, vec![0i16; 96_000]);
+        let g = GainSource::new(src, 0.5);
+        assert_eq!(g.channels(), 2);
+        assert_eq!(g.sample_rate(), 48_000);
+        assert_eq!(g.total_duration(), Some(Duration::from_secs(1)));
+    }
+
+    #[test]
+    fn replay_gain_mode_round_trips() {
+        for m in [
+            ReplayGainMode::Off,
+            ReplayGainMode::Track,
+            ReplayGainMode::Album,
+        ] {
+            assert_eq!(ReplayGainMode::parse(m.as_str()), Some(m));
+        }
+        assert_eq!(ReplayGainMode::parse("loud"), None);
+    }
+
+    #[test]
+    fn replay_gain_factor_math() {
+        let tags = ReplayGainInfo {
+            track_gain_db: Some(-6.0),
+            album_gain_db: Some(-20.0),
+        };
+        let close = |a: f32, b: f32| (a - b).abs() < 1e-4;
+        assert_eq!(replay_gain_factor(ReplayGainMode::Off, tags, 6.0), 1.0);
+        assert!(close(
+            replay_gain_factor(ReplayGainMode::Track, tags, 0.0),
+            0.501_187
+        ));
+        assert!(close(
+            replay_gain_factor(ReplayGainMode::Album, tags, 0.0),
+            0.1
+        ));
+        // Pre-amp adds to the tag gain.
+        assert!(close(
+            replay_gain_factor(ReplayGainMode::Track, tags, 6.0),
+            1.0
+        ));
+        // Missing tag → unity, pre-amp ignored.
+        let none = ReplayGainInfo::default();
+        assert_eq!(replay_gain_factor(ReplayGainMode::Track, none, 10.0), 1.0);
+        // Clamped to ±60 dB.
+        let huge = ReplayGainInfo {
+            track_gain_db: Some(500.0),
+            album_gain_db: None,
+        };
+        assert!(close(
+            replay_gain_factor(ReplayGainMode::Track, huge, 0.0),
+            1000.0
+        ));
+    }
+
+    #[test]
+    fn audible_index_tracks_gapless_advance() {
+        // Three sources appended; none finished yet.
+        assert_eq!(audible_index(3, 3), 0);
+        // First finished → second is audible.
+        assert_eq!(audible_index(3, 2), 1);
+        assert_eq!(audible_index(3, 1), 2);
+        // Never underflows.
+        assert_eq!(audible_index(0, 2), 0);
     }
 }

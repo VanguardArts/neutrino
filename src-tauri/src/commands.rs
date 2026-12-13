@@ -1,19 +1,34 @@
 //! Tauri commands — the native API the web UI calls.
 //!
-//! Every command returns `Result<_, String>`; errors surface to the frontend as
-//! a plain string and are shown non-fatally.
+//! Every command returns `Result<_, AppError>`; errors reach the frontend as
+//! `{ kind, message }` (see [`crate::error`]) and are shown as toasts.
+//!
+//! Commands that do file I/O (scanning, tag reading/writing, artwork, playlist
+//! resolution) are `async` and run their work on the blocking thread pool:
+//! Tauri executes *synchronous* commands on the main thread, where a slow
+//! scan would freeze the window. Playback commands stay synchronous for now —
+//! they serialize on the player lock, and moving decoding off that lock needs
+//! a cancellation design (see `docs/ROADMAP.md`, R1).
+//!
+//! Every path received from the webview goes through [`crate::paths`] first.
 
 use std::sync::Mutex;
 
-use tauri::State;
+use tauri::{AppHandle, Manager, State};
 
 use crate::audio::{Player, PlayerState, ReplayGainMode};
 use crate::eq::EqSettings;
+use crate::error::{AppError, CmdResult};
 use crate::media::PlaybackMode as MediaPlaybackMode;
 use crate::metadata::{
     read_artwork, read_metadata, scan_folder as scan, write_metadata, EditableTags, Track,
     TrackMetadata,
 };
+use crate::paths::{resolve_audio_file, resolve_dir};
+use crate::playlist::{Playlist, PlaylistInfo};
+use crate::spectrum::SpectrumFrame;
+use crate::store::StoreState;
+use crate::PendingFiles;
 
 #[derive(Debug, Clone, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -21,147 +36,192 @@ pub struct ReplayGainSettings {
     pub mode: String,
     pub preamp_db: f32,
 }
-use crate::playlist::{Playlist, PlaylistInfo};
-use crate::spectrum::SpectrumFrame;
-use crate::store::StoreState;
-use crate::PendingFiles;
+
+/// Runs blocking work on Tauri's blocking pool and flattens the join error.
+async fn blocking<T, F>(f: F) -> CmdResult<T>
+where
+    T: Send + 'static,
+    F: FnOnce() -> CmdResult<T> + Send + 'static,
+{
+    tauri::async_runtime::spawn_blocking(f)
+        .await
+        .map_err(|e| AppError::internal(format!("background task failed: {e}")))?
+}
+
+fn lock_player<'a>(
+    player: &'a State<'_, Mutex<Player>>,
+) -> CmdResult<std::sync::MutexGuard<'a, Player>> {
+    player.lock().map_err(|_| AppError::poisoned("player"))
+}
+
+fn require_finite(name: &str, v: f64) -> CmdResult<()> {
+    if v.is_finite() {
+        Ok(())
+    } else {
+        Err(AppError::invalid(format!("{name} must be a finite number")))
+    }
+}
+
+/// Re-checks that a file still exists after a lower-level failure, so a file
+/// deleted or unmounted mid-read reports `notFound` instead of a parser error.
+fn classify(path: &str, err: String, kind: fn(String) -> AppError) -> AppError {
+    if std::path::Path::new(path).exists() {
+        kind(err)
+    } else {
+        AppError::not_found(format!("{path} no longer exists"))
+    }
+}
+
+fn decode_err(e: String) -> AppError {
+    AppError::decode(e)
+}
+
+fn metadata_err(e: String) -> AppError {
+    AppError::metadata(e)
+}
+
+// ---- library & tags ---------------------------------------------------------
 
 #[tauri::command]
-pub fn scan_folder(dir: String) -> Result<Vec<Track>, String> {
-    scan(&dir)
+pub async fn scan_folder(dir: String) -> CmdResult<Vec<Track>> {
+    blocking(move || {
+        let root = resolve_dir(&dir)?;
+        scan(&root).map_err(AppError::io)
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn track_artwork(path: String) -> Result<Option<String>, String> {
-    read_artwork(&path)
+pub async fn track_artwork(path: String) -> CmdResult<Option<String>> {
+    blocking(move || {
+        resolve_audio_file(&path)?;
+        read_artwork(&path).map_err(|e| classify(&path, e, metadata_err))
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn read_track(path: String) -> Result<Track, String> {
-    Ok(crate::metadata::read_track(std::path::Path::new(&path)))
+pub async fn read_track(path: String) -> CmdResult<Track> {
+    blocking(move || {
+        let p = resolve_audio_file(&path)?;
+        Ok(crate::metadata::read_track(&p))
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn track_metadata(path: String) -> Result<TrackMetadata, String> {
-    read_metadata(&path)
+pub async fn track_metadata(path: String) -> CmdResult<TrackMetadata> {
+    blocking(move || {
+        resolve_audio_file(&path)?;
+        read_metadata(&path).map_err(|e| classify(&path, e, metadata_err))
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn write_track_metadata(path: String, edits: EditableTags) -> Result<(), String> {
-    write_metadata(&path, edits)
+pub async fn write_track_metadata(path: String, edits: EditableTags) -> CmdResult<()> {
+    blocking(move || {
+        resolve_audio_file(&path)?;
+        write_metadata(&path, edits).map_err(|e| classify(&path, e, metadata_err))
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn take_opened_files(state: State<'_, PendingFiles>) -> Result<Vec<String>, String> {
+pub fn take_opened_files(state: State<'_, PendingFiles>) -> CmdResult<Vec<String>> {
     let mut guard = state
         .0
         .lock()
-        .map_err(|_| "pending files lock poisoned".to_string())?;
+        .map_err(|_| AppError::poisoned("pending files"))?;
     Ok(std::mem::take(&mut *guard))
 }
 
+// ---- playback ---------------------------------------------------------------
+
 #[tauri::command]
-pub fn play(player: State<'_, Mutex<Player>>, path: String) -> Result<(), String> {
-    player
-        .lock()
-        .map_err(|_| "player lock poisoned".to_string())?
+pub fn play(player: State<'_, Mutex<Player>>, path: String) -> CmdResult<()> {
+    resolve_audio_file(&path)?;
+    lock_player(&player)?
         .play(&path)
+        .map_err(|e| classify(&path, e, decode_err))
 }
 
 #[tauri::command]
-pub fn pause(player: State<'_, Mutex<Player>>) -> Result<(), String> {
-    player
-        .lock()
-        .map_err(|_| "player lock poisoned".to_string())?
-        .pause();
+pub fn pause(player: State<'_, Mutex<Player>>) -> CmdResult<()> {
+    lock_player(&player)?.pause();
     Ok(())
 }
 
 #[tauri::command]
-pub fn enqueue_next(player: State<'_, Mutex<Player>>, path: String) -> Result<(), String> {
-    player
-        .lock()
-        .map_err(|_| "player lock poisoned".to_string())?
+pub fn enqueue_next(player: State<'_, Mutex<Player>>, path: String) -> CmdResult<()> {
+    resolve_audio_file(&path)?;
+    lock_player(&player)?
         .enqueue_next(&path)
+        .map_err(|e| classify(&path, e, decode_err))
 }
 
 #[tauri::command]
-pub fn resume(player: State<'_, Mutex<Player>>) -> Result<(), String> {
-    player
-        .lock()
-        .map_err(|_| "player lock poisoned".to_string())?
-        .resume();
+pub fn resume(player: State<'_, Mutex<Player>>) -> CmdResult<()> {
+    lock_player(&player)?.resume();
     Ok(())
 }
 
 #[tauri::command]
-pub fn stop(player: State<'_, Mutex<Player>>) -> Result<(), String> {
-    player
-        .lock()
-        .map_err(|_| "player lock poisoned".to_string())?
-        .stop();
+pub fn stop(player: State<'_, Mutex<Player>>) -> CmdResult<()> {
+    lock_player(&player)?.stop();
     Ok(())
 }
 
 #[tauri::command]
-pub fn seek(player: State<'_, Mutex<Player>>, secs: f64) -> Result<(), String> {
-    player
-        .lock()
-        .map_err(|_| "player lock poisoned".to_string())?
-        .seek(secs)
+pub fn seek(player: State<'_, Mutex<Player>>, secs: f64) -> CmdResult<()> {
+    require_finite("seek position", secs)?;
+    lock_player(&player)?.seek(secs).map_err(AppError::decode)
 }
 
 #[tauri::command]
-pub fn set_volume(player: State<'_, Mutex<Player>>, volume: f32) -> Result<(), String> {
-    player
-        .lock()
-        .map_err(|_| "player lock poisoned".to_string())?
-        .set_volume(volume);
+pub fn set_volume(player: State<'_, Mutex<Player>>, volume: f32) -> CmdResult<()> {
+    require_finite("volume", volume as f64)?;
+    lock_player(&player)?.set_volume(volume);
     Ok(())
 }
 
 #[tauri::command]
-pub fn get_state(player: State<'_, Mutex<Player>>) -> Result<PlayerState, String> {
-    Ok(player
-        .lock()
-        .map_err(|_| "player lock poisoned".to_string())?
-        .state())
+pub fn get_state(player: State<'_, Mutex<Player>>) -> CmdResult<PlayerState> {
+    Ok(lock_player(&player)?.state())
 }
 
 #[tauri::command]
-pub fn get_spectrum(player: State<'_, Mutex<Player>>) -> Result<SpectrumFrame, String> {
-    Ok(player
-        .lock()
-        .map_err(|_| "player lock poisoned".to_string())?
-        .spectrum())
+pub fn get_spectrum(player: State<'_, Mutex<Player>>) -> CmdResult<SpectrumFrame> {
+    Ok(lock_player(&player)?.spectrum())
 }
 
 #[tauri::command]
-pub fn set_eq(
-    player: State<'_, Mutex<Player>>,
-    gains: Vec<f32>,
-    enabled: bool,
-) -> Result<(), String> {
+pub fn set_eq(player: State<'_, Mutex<Player>>, gains: Vec<f32>, enabled: bool) -> CmdResult<()> {
+    let arr = eq_gains(&gains)?;
+    lock_player(&player)?.set_eq(arr, enabled);
+    Ok(())
+}
+
+/// Validates and clamps EQ gains from the webview.
+fn eq_gains(gains: &[f32]) -> CmdResult<[f32; crate::eq::EQ_BANDS]> {
     if gains.len() != crate::eq::EQ_BANDS {
-        return Err(format!("expected {} EQ bands", crate::eq::EQ_BANDS));
+        return Err(AppError::invalid(format!(
+            "expected {} EQ bands, got {}",
+            crate::eq::EQ_BANDS,
+            gains.len()
+        )));
     }
     let mut arr = [0.0f32; crate::eq::EQ_BANDS];
-    for (i, g) in gains.iter().enumerate() {
-        arr[i] = g.clamp(-12.0, 12.0);
+    for (slot, g) in arr.iter_mut().zip(gains) {
+        require_finite("EQ gain", *g as f64)?;
+        *slot = g.clamp(-12.0, 12.0);
     }
-    player
-        .lock()
-        .map_err(|_| "player lock poisoned".to_string())?
-        .set_eq(arr, enabled);
-    Ok(())
+    Ok(arr)
 }
 
 #[tauri::command]
-pub fn get_eq(player: State<'_, Mutex<Player>>) -> Result<EqSettings, String> {
-    let (gains, enabled) = player
-        .lock()
-        .map_err(|_| "player lock poisoned".to_string())?
-        .eq();
+pub fn get_eq(player: State<'_, Mutex<Player>>) -> CmdResult<EqSettings> {
+    let (gains, enabled) = lock_player(&player)?.eq();
     Ok(EqSettings { gains, enabled })
 }
 
@@ -170,22 +230,17 @@ pub fn set_replay_gain(
     player: State<'_, Mutex<Player>>,
     mode: String,
     preamp_db: f32,
-) -> Result<(), String> {
-    let mode = ReplayGainMode::from_str(&mode)
-        .ok_or_else(|| format!("unknown replay gain mode: {mode}"))?;
-    player
-        .lock()
-        .map_err(|_| "player lock poisoned".to_string())?
-        .set_replay_gain(mode, preamp_db);
+) -> CmdResult<()> {
+    let mode = ReplayGainMode::parse(&mode)
+        .ok_or_else(|| AppError::invalid(format!("unknown replay gain mode: {mode}")))?;
+    require_finite("pre-amp", preamp_db as f64)?;
+    lock_player(&player)?.set_replay_gain(mode, preamp_db);
     Ok(())
 }
 
 #[tauri::command]
-pub fn get_replay_gain(player: State<'_, Mutex<Player>>) -> Result<ReplayGainSettings, String> {
-    let (mode, preamp_db) = player
-        .lock()
-        .map_err(|_| "player lock poisoned".to_string())?
-        .replay_gain();
+pub fn get_replay_gain(player: State<'_, Mutex<Player>>) -> CmdResult<ReplayGainSettings> {
+    let (mode, preamp_db) = lock_player(&player)?.replay_gain();
     Ok(ReplayGainSettings {
         mode: mode.as_str().to_string(),
         preamp_db,
@@ -193,19 +248,21 @@ pub fn get_replay_gain(player: State<'_, Mutex<Player>>) -> Result<ReplayGainSet
 }
 
 #[tauri::command]
-pub fn set_mode(state: State<'_, Mutex<MediaPlaybackMode>>, mode: String) -> Result<(), String> {
-    let mut guard = state.lock().map_err(|_| "mode lock poisoned".to_string())?;
-    *guard = MediaPlaybackMode::from_str(&mode);
+pub fn set_mode(state: State<'_, Mutex<MediaPlaybackMode>>, mode: String) -> CmdResult<()> {
+    let mut guard = state.lock().map_err(|_| AppError::poisoned("mode"))?;
+    *guard = MediaPlaybackMode::parse(&mode);
     Ok(())
 }
+
+// ---- key-value store --------------------------------------------------------
 
 #[tauri::command]
 pub fn store_get(
     store: State<'_, StoreState>,
     collection: String,
     key: String,
-) -> Result<Option<String>, String> {
-    store.get(&collection, &key)
+) -> CmdResult<Option<String>> {
+    store.get(&collection, &key).map_err(AppError::store)
 }
 
 #[tauri::command]
@@ -214,42 +271,43 @@ pub fn store_set(
     collection: String,
     key: String,
     value: String,
-) -> Result<(), String> {
-    store.set(&collection, &key, &value)
+) -> CmdResult<()> {
+    store
+        .set(&collection, &key, &value)
+        .map_err(AppError::store)
 }
 
 #[tauri::command]
-pub fn store_keys(store: State<'_, StoreState>, collection: String) -> Result<Vec<String>, String> {
-    store.keys(&collection)
+pub fn store_keys(store: State<'_, StoreState>, collection: String) -> CmdResult<Vec<String>> {
+    store.keys(&collection).map_err(AppError::store)
 }
 
+// ---- playlists --------------------------------------------------------------
+
 #[tauri::command]
-pub fn playlist_list(store: State<'_, StoreState>) -> Result<Vec<PlaylistInfo>, String> {
+pub fn playlist_list(store: State<'_, StoreState>) -> CmdResult<Vec<PlaylistInfo>> {
     crate::playlist::list(&store)
 }
 
 #[tauri::command]
-pub fn playlist_create(store: State<'_, StoreState>, name: String) -> Result<PlaylistInfo, String> {
+pub fn playlist_create(store: State<'_, StoreState>, name: String) -> CmdResult<PlaylistInfo> {
     crate::playlist::create(&store, &name)
 }
 
 #[tauri::command]
-pub fn playlist_delete(store: State<'_, StoreState>, id: String) -> Result<(), String> {
+pub fn playlist_delete(store: State<'_, StoreState>, id: String) -> CmdResult<()> {
     crate::playlist::delete(&store, &id)
 }
 
 #[tauri::command]
-pub fn playlist_rename(
-    store: State<'_, StoreState>,
-    id: String,
-    name: String,
-) -> Result<(), String> {
+pub fn playlist_rename(store: State<'_, StoreState>, id: String, name: String) -> CmdResult<()> {
     crate::playlist::rename(&store, &id, &name)
 }
 
+/// Resolves every entry's tags, so it runs off the main thread.
 #[tauri::command]
-pub fn playlist_get(store: State<'_, StoreState>, id: String) -> Result<Playlist, String> {
-    crate::playlist::get(&store, &id)
+pub async fn playlist_get<R: tauri::Runtime>(app: AppHandle<R>, id: String) -> CmdResult<Playlist> {
+    blocking(move || crate::playlist::get(&app.state::<StoreState>(), &id)).await
 }
 
 #[tauri::command]
@@ -257,6 +315,59 @@ pub fn playlist_set_tracks(
     store: State<'_, StoreState>,
     id: String,
     paths: Vec<String>,
-) -> Result<PlaylistInfo, String> {
+) -> CmdResult<PlaylistInfo> {
     crate::playlist::set_tracks(&store, &id, paths)
+}
+
+/// Appends to the stored list (deduped). Prefer this over `playlist_set_tracks`
+/// for "add", so entries whose files are temporarily missing are kept.
+#[tauri::command]
+pub fn playlist_add_tracks(
+    store: State<'_, StoreState>,
+    id: String,
+    paths: Vec<String>,
+) -> CmdResult<PlaylistInfo> {
+    crate::playlist::add_tracks(&store, &id, paths)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::error::ErrorKind;
+
+    #[test]
+    fn eq_gains_validates_length_and_clamps() {
+        assert_eq!(
+            eq_gains(&[0.0; 9]).unwrap_err().kind,
+            ErrorKind::InvalidInput
+        );
+        let mut g = [0.0f32; 10];
+        g[0] = 40.0;
+        g[9] = -40.0;
+        g[4] = 3.5;
+        let out = eq_gains(&g).unwrap();
+        assert_eq!(out[0], 12.0);
+        assert_eq!(out[9], -12.0);
+        assert_eq!(out[4], 3.5);
+        g[1] = f32::NAN;
+        assert_eq!(eq_gains(&g).unwrap_err().kind, ErrorKind::InvalidInput);
+    }
+
+    #[test]
+    fn require_finite_rejects_nan_and_infinity() {
+        assert!(require_finite("x", 1.0).is_ok());
+        assert!(require_finite("x", f64::NAN).is_err());
+        assert!(require_finite("x", f64::INFINITY).is_err());
+    }
+
+    #[test]
+    fn classify_reports_vanished_files_as_not_found() {
+        let gone = std::env::temp_dir().join("neutrino-definitely-missing.flac");
+        let e = classify(gone.to_str().unwrap(), "parse".into(), decode_err);
+        assert_eq!(e.kind, ErrorKind::NotFound);
+        let here = std::env::temp_dir();
+        let e = classify(here.to_str().unwrap(), "parse".into(), decode_err);
+        assert_eq!(e.kind, ErrorKind::Decode);
+        assert_eq!(e.message, "parse");
+    }
 }

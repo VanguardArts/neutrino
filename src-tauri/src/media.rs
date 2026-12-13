@@ -29,7 +29,7 @@ pub enum PlaybackMode {
 }
 
 impl PlaybackMode {
-    pub fn from_str(s: &str) -> Self {
+    pub fn parse(s: &str) -> Self {
         match s {
             "shuffle" => PlaybackMode::Shuffle,
             "repeat" => PlaybackMode::Repeat,
@@ -169,7 +169,17 @@ fn cache_artwork(data_dir: &Path, path: &str) -> Option<String> {
     if !file.exists() {
         std::fs::write(&file, &data).ok()?;
     }
-    Some(format!("file://{}", file.to_string_lossy()))
+    Some(file_url(&file))
+}
+
+/// A correct `file://` URL for a local path: percent-encoded, and
+/// `file:///C:/…` on Windows. Formatting `file://{path}` by hand produced
+/// invalid URLs for any path with spaces, `#`, `%`, or non-ASCII characters, so
+/// MPRIS clients failed to load the artwork for those tracks.
+fn file_url(path: &Path) -> String {
+    tauri::Url::from_file_path(path)
+        .map(|u| u.to_string())
+        .unwrap_or_else(|_| format!("file://{}", path.to_string_lossy()))
 }
 
 fn spawn_publisher(app: AppHandle, data_dir: PathBuf) {
@@ -234,7 +244,7 @@ fn spawn_publisher(app: AppHandle, data_dir: PathBuf) {
                         .unwrap_or_default(),
                     album: meta.map(|m| m.album.clone()).unwrap_or_default(),
                     artwork_url: meta.map(|m| m.artwork_url.clone()).unwrap_or_default(),
-                    url: format!("file://{p}"),
+                    url: file_url(Path::new(p)),
                 }
             });
 
@@ -276,4 +286,70 @@ fn spawn_publisher(app: AppHandle, data_dir: PathBuf) {
             }
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn playback_mode_parse_matches_frontend_strings() {
+        assert_eq!(PlaybackMode::parse("shuffle"), PlaybackMode::Shuffle);
+        assert_eq!(PlaybackMode::parse("repeat"), PlaybackMode::Repeat);
+        assert_eq!(PlaybackMode::parse("repeat-one"), PlaybackMode::RepeatOne);
+        assert_eq!(PlaybackMode::parse("normal"), PlaybackMode::Normal);
+        assert_eq!(PlaybackMode::parse("???"), PlaybackMode::Normal);
+    }
+
+    #[test]
+    fn track_id_is_mpris_safe() {
+        let id = track_id("/music/Björk – Jóga (live) #2.flac");
+        assert!(
+            id.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'),
+            "{id}"
+        );
+        assert_eq!(track_id(""), "track");
+    }
+
+    #[test]
+    fn art_hash_is_stable_and_distinct() {
+        assert_eq!(art_hash("/a.mp3"), art_hash("/a.mp3"));
+        assert_ne!(art_hash("/a.mp3"), art_hash("/b.mp3"));
+        assert_eq!(art_hash("").len(), 16);
+        // FNV-1a 64 of the empty string is the offset basis.
+        assert_eq!(art_hash(""), "cbf29ce484222325");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn file_url_percent_encodes() {
+        assert_eq!(
+            file_url(Path::new("/music/My Album/#1 100%.flac")),
+            "file:///music/My%20Album/%231%20100%25.flac"
+        );
+        assert_eq!(
+            file_url(Path::new("/m/Björk.mp3")),
+            "file:///m/Bj%C3%B6rk.mp3"
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn file_url_windows_drive() {
+        assert_eq!(
+            file_url(Path::new(r"C:\Music\a b.mp3")),
+            "file:///C:/Music/a%20b.mp3"
+        );
+    }
+
+    #[test]
+    fn media_events_map_to_frontend_actions() {
+        let json = |e| serde_json::to_value(map_event(e).unwrap()).unwrap();
+        assert_eq!(json(Event::PlayPause)["action"], "playPause");
+        assert_eq!(json(Event::SeekBy(-5.0))["secs"], -5.0);
+        let r = json(Event::SetRepeat(Repeat::One));
+        assert_eq!(r["action"], "setRepeat");
+        assert_eq!(r["repeat"], "one");
+        assert_eq!(json(Event::SetShuffle(true))["shuffle"], true);
+    }
 }
