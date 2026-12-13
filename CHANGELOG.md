@@ -6,7 +6,7 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
-## [0.4.0] — not yet released
+## [0.4.0] — 2026-12-13
 
 ### Added
 - **In-app updates.** Neutrino checks GitHub for a newer signed release
