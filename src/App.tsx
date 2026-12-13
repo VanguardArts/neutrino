@@ -9,7 +9,15 @@ import { Slider } from './ui/slider';
 import { Empty } from './ui/empty';
 import { cn } from './lib/utils';
 import { formatTime } from './lib/format';
-import type { MediaControlAction, PlayerState, PlaybackMode, Playlist, PlaylistInfo, ReplayGainMode, Track } from './types';
+import type {
+  MediaControlAction,
+  PlayerState,
+  PlaybackMode,
+  Playlist,
+  PlaylistInfo,
+  ReplayGainMode,
+  Track,
+} from './types';
 import { Visualizer, type VisualizerStyle } from './Visualizer';
 import { MetadataEditor } from './MetadataEditor';
 import { Equalizer } from './Equalizer';
@@ -67,8 +75,21 @@ const LIBRARY_KEY = 'library';
 // Audio extensions used for the playlist file-picker filter (mirrors the Rust
 // side's `AUDIO_EXTENSIONS`).
 const AUDIO_EXTENSIONS = [
-  'mp3', 'flac', 'ogg', 'oga', 'opus', 'm4a', 'mp4', 'm4b', 'aac', 'wav',
-  'aif', 'aiff', 'wv', 'ape', 'caf',
+  'mp3',
+  'flac',
+  'ogg',
+  'oga',
+  'opus',
+  'm4a',
+  'mp4',
+  'm4b',
+  'aac',
+  'wav',
+  'aif',
+  'aiff',
+  'wv',
+  'ape',
+  'caf',
 ];
 
 type Theme = 'system' | 'dark' | 'light';
@@ -421,7 +442,7 @@ export default function App() {
     const list = queueRef.current;
     if (list.length === 0) return;
     const cur = indexRef.current;
-    let n = cur <= 0 ? list.length - 1 : cur - 1;
+    const n = cur <= 0 ? list.length - 1 : cur - 1;
     void playIndex(n);
   }, [playIndex]);
 
@@ -517,8 +538,7 @@ export default function App() {
             saved.replayGainMode === 'track' || saved.replayGainMode === 'album'
               ? saved.replayGainMode
               : 'off';
-          const rgPreamp =
-            typeof saved.replayGainPreamp === 'number' ? saved.replayGainPreamp : 0;
+          const rgPreamp = typeof saved.replayGainPreamp === 'number' ? saved.replayGainPreamp : 0;
           applyReplayGain(rgMode, rgPreamp);
         }
       } catch {
@@ -530,7 +550,9 @@ export default function App() {
   }, [applyEq, applyReplayGain]);
   useEffect(() => {
     if (!isTauri) return;
-    getVersion().then(setAppVersion).catch(() => {});
+    getVersion()
+      .then(setAppVersion)
+      .catch(() => {});
   }, []);
 
   useEffect(() => {
@@ -559,9 +581,32 @@ export default function App() {
   // Persist library settings.
   useEffect(() => {
     if (!isTauri || !loadedRef.current) return;
-    const body: SavedState = { version: 1, folders, mode, volume: player.volume, theme, accent, seekStepSecs, eqGains, eqEnabled, replayGainMode, replayGainPreamp };
+    const body: SavedState = {
+      version: 1,
+      folders,
+      mode,
+      volume: player.volume,
+      theme,
+      accent,
+      seekStepSecs,
+      eqGains,
+      eqEnabled,
+      replayGainMode,
+      replayGainPreamp,
+    };
     void storeSet(COLLECTION, LIBRARY_KEY, JSON.stringify(body)).catch(() => {});
-  }, [folders, mode, player.volume, theme, accent, seekStepSecs, eqGains, eqEnabled, replayGainMode, replayGainPreamp]);
+  }, [
+    folders,
+    mode,
+    player.volume,
+    theme,
+    accent,
+    seekStepSecs,
+    eqGains,
+    eqEnabled,
+    replayGainMode,
+    replayGainPreamp,
+  ]);
 
   // Keep the backend aware of the playback mode so the OS widget can reflect
   // shuffle/repeat (and so OS media keys can set them).
@@ -573,7 +618,11 @@ export default function App() {
   const addFolder = async () => {
     if (!isTauri) return;
     try {
-      const selected = await open({ directory: true, multiple: false, title: 'Add a music folder' });
+      const selected = await open({
+        directory: true,
+        multiple: false,
+        title: 'Add a music folder',
+      });
       if (typeof selected === 'string' && selected) {
         setFolders((prev) => (prev.includes(selected) ? prev : [...prev, selected]));
       }
@@ -599,7 +648,9 @@ export default function App() {
   // Playlists — load once, then manage via create/delete/open.
   useEffect(() => {
     if (!isTauri) return;
-    listPlaylists().then(setPlaylists).catch(() => {});
+    listPlaylists()
+      .then(setPlaylists)
+      .catch(() => {});
   }, []);
 
   const refreshPlaylists = useCallback(async () => {
@@ -913,7 +964,9 @@ export default function App() {
         setMode(msg.repeat === 'one' ? 'repeat-one' : msg.repeat === 'all' ? 'repeat' : 'normal');
         break;
       case 'raise':
-        void getCurrentWindow().setFocus().catch(() => {});
+        void getCurrentWindow()
+          .setFocus()
+          .catch(() => {});
         break;
       case 'quit':
         break;
@@ -1069,7 +1122,9 @@ export default function App() {
               <div className="mb-3">
                 <div className="mb-2 flex items-center justify-between">
                   <span className="caption">Seek step</span>
-                  <span className="text-xs tabular text-primary">{formatSeekStep(seekStepSecs)}</span>
+                  <span className="text-xs tabular text-primary">
+                    {formatSeekStep(seekStepSecs)}
+                  </span>
                 </div>
                 <div className="flex flex-wrap gap-1.5">
                   {SEEK_PRESET_SECS.map((v) => {
@@ -1411,11 +1466,7 @@ export default function App() {
                     )
                   ) : (
                     <>
-                      <Visualizer
-                        style={visualizerStyle}
-                        live={isPlaying}
-                        artwork={artwork}
-                      />
+                      <Visualizer style={visualizerStyle} live={isPlaying} artwork={artwork} />
                       <div className="pointer-events-none absolute inset-x-0 top-0 flex justify-center p-2">
                         <div className="pointer-events-auto flex overflow-hidden rounded-md border bg-background/70 backdrop-blur-sm">
                           {VISUALIZER_STYLES.map((s) => (
@@ -1516,7 +1567,13 @@ export default function App() {
 
           {/* transport */}
           <div className="flex flex-1 items-center justify-center gap-1">
-            <Button variant="ghost" size="icon" onClick={prev} title="Previous" aria-label="Previous">
+            <Button
+              variant="ghost"
+              size="icon"
+              onClick={prev}
+              title="Previous"
+              aria-label="Previous"
+            >
               <SkipBackIcon size={20} />
             </Button>
             <Button

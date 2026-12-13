@@ -493,7 +493,8 @@ export function Visualizer({ style, live, artwork }: Props) {
       let energy = 0;
       for (let i = 0; i < BANDS; i++) {
         const v = target[i] ?? 0;
-        bands[i] = (bands[i] ?? 0) + (v - (bands[i] ?? 0)) * (v > (bands[i] ?? 0) ? attack : release);
+        bands[i] =
+          (bands[i] ?? 0) + (v - (bands[i] ?? 0)) * (v > (bands[i] ?? 0) ? attack : release);
         energy = Math.max(energy, bands[i] ?? 0);
       }
       for (let i = 0; i < WAVE; i++) energy = Math.max(energy, Math.abs(waveSmooth[i] ?? 0));

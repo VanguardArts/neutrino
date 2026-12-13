@@ -155,10 +155,7 @@ export function MetadataEditor({
                 {FIELDS.map((f) => (
                   <label
                     key={f.key}
-                    className={cn(
-                      'block',
-                      f.key === 'comment' && 'sm:col-span-2',
-                    )}
+                    className={cn('block', f.key === 'comment' && 'sm:col-span-2')}
                   >
                     <span className="caption">{f.label}</span>
                     <input

@@ -1,8 +1,10 @@
 import { forwardRef, type CSSProperties, type InputHTMLAttributes } from 'react';
 import { cn } from '../lib/utils';
 
-export interface SliderProps
-  extends Omit<InputHTMLAttributes<HTMLInputElement>, 'value' | 'onChange'> {
+export interface SliderProps extends Omit<
+  InputHTMLAttributes<HTMLInputElement>,
+  'value' | 'onChange'
+> {
   value: number;
   min?: number;
   max?: number;
