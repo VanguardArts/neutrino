@@ -57,7 +57,8 @@ tauri.ts     ───────────┘               ├─ audio.rs 
   macOS open event) and `media-control` (`{ action, … }`, from the OS media
   widget).
 - Capabilities (`capabilities/default.json`): `core:default`,
-  `core:window:allow-set-focus`, and `dialog:allow-open`. Nothing else.
+  `core:window:allow-set-focus`, `dialog:allow-open`, `updater:default`, and
+  `process:allow-restart`. Nothing else.
 
 ## Audio pipeline
 
@@ -103,6 +104,27 @@ runs SQL.
 
 The track list itself is not persisted. Every folder is rescanned at
 startup (see ROADMAP R3).
+
+## Updates
+
+`tauri-plugin-updater` reads
+`https://github.com/VanguardArts/neutrino/releases/latest/download/latest.json`.
+`release.yml` publishes that file, using tauri-action's
+`includeUpdaterJson`, alongside signed artifacts from
+`bundle.createUpdaterArtifacts`. `useUpdater` checks 5 s after launch and
+every 6 h. Background failures, such as being offline, are only logged.
+When a newer version exists, `UpdateButton` appears in the header. It
+downloads with progress, verifies the minisign signature against
+`plugins.updater.pubkey`, installs the update, and relaunches
+(`plugin-process`).
+
+How each platform installs:
+- Windows runs the NSIS or MSI installer in passive mode.
+- macOS replaces the `.app`.
+- The AppImage replaces itself.
+- `.deb` and `.rpm` installs run `dpkg -i` / `rpm -U` through `pkexec` (with
+  a graphical sudo prompt as a fallback). The bundle type is embedded in the
+  binary at bundle time, so each install fetches its own format.
 
 ## OS integration
 

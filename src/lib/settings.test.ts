@@ -13,6 +13,7 @@ describe('restoreSettings', () => {
       eq: null,
       replayGainMode: 'off',
       replayGainPreamp: 0,
+      autoUpdateCheck: true,
     });
   });
 
@@ -35,6 +36,7 @@ describe('restoreSettings', () => {
     expect(r.eq).toEqual({ gains: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10], enabled: true });
     expect(r.replayGainMode).toBe('album');
     expect(r.accent).toBe('rose');
+    expect(restoreSettings({ autoUpdateCheck: false }).autoUpdateCheck).toBe(false);
   });
 
   it('rejects malformed fields individually', () => {

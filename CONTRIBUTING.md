@@ -66,13 +66,29 @@ cargo test
 - **Accessibility.** Interactive elements must be focusable buttons or inputs
   with labels. Toggles need `aria-pressed`, and dialogs need `role="dialog"`
   and a label.
-- **Privacy.** Neutrino is local-first: no network requests, telemetry, or
-  accounts.
+- **Privacy.** Neutrino is local-first: no telemetry and no accounts. The
+  only network request allowed is the opt-out update check against GitHub
+  Releases. Don't add others.
 
 ## Releasing (maintainers)
 
 1. Bump the version in `package.json`, `src-tauri/Cargo.toml`, and
    `src-tauri/tauri.conf.json`.
 2. Move `[Unreleased]` in `CHANGELOG.md` to the new version and date.
-3. Tag `vX.Y.Z` on `main` and push the tag. `release.yml` builds and
-   publishes the installers.
+3. Tag `vX.Y.Z` on `main` and push the tag. `release.yml` builds, signs,
+   and publishes the installers plus `latest.json`, which is what makes the
+   **Update** button appear in installed copies.
+
+### Updater signing key
+
+Updates are signed with a minisign key. The public key is
+`plugins.updater.pubkey` in `src-tauri/tauri.conf.json`. The private key
+is stored only as the `TAURI_SIGNING_PRIVATE_KEY` repository secret (with
+`TAURI_SIGNING_PRIVATE_KEY_PASSWORD` if it has one) and in the
+maintainers' offline backup. **If the private key is lost, installed copies
+can never be updated in-app again.** A new key would have to ship in a
+release that users install by hand. Never commit the key.
+
+A local release build (`npm run tauri:build`) needs the key in the
+environment:
+`TAURI_SIGNING_PRIVATE_KEY="$(cat path/to/neutrino-updater.key)"`.

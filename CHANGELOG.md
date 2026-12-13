@@ -6,6 +6,18 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.4.0] — not yet released
+
+### Added
+- **In-app updates.** Neutrino checks GitHub for a newer signed release
+  shortly after launch and every six hours. When one exists, an **Update**
+  button appears in the header with the release notes and an "Install and
+  restart" action. Settings → About has a **Check for updates** button.
+  Updates are verified against Neutrino's signing key before they are
+  installed. They are supported for Windows (NSIS/MSI), macOS, the Linux
+  AppImage, and `.deb`/`.rpm` installs, which ask for your password through
+  the system prompt.
+
 ### Fixed
 - **OS Now Playing widget never received track info.** The playback-mode
   state was never registered, so the media publisher thread crashed shortly
@@ -115,7 +127,8 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   shuffle/repeat modes, a local SQLite store, and installers for Windows,
   macOS, and Linux.
 
-[Unreleased]: https://github.com/VanguardArts/neutrino/compare/v0.3.1...HEAD
+[Unreleased]: https://github.com/VanguardArts/neutrino/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/VanguardArts/neutrino/compare/v0.3.1...v0.4.0
 [0.3.1]: https://github.com/VanguardArts/neutrino/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/VanguardArts/neutrino/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/VanguardArts/neutrino/compare/v0.1.2...v0.2.0

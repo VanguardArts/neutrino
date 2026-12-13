@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import { Button } from '../ui/button';
 import { FolderPlusIcon, LogoIcon, SearchIcon } from '../icons';
 import { SettingsMenu, type SettingsMenuProps } from './SettingsMenu';
@@ -7,10 +8,12 @@ interface HeaderProps {
   onSearch: (q: string) => void;
   onAddFolder: () => void;
   settings: SettingsMenuProps;
+  /** Rendered before the settings button (the update notifier). */
+  extra?: ReactNode;
 }
 
 /** App bar: logo, library search, "Add folder", and settings. */
-export function Header({ search, onSearch, onAddFolder, settings }: HeaderProps) {
+export function Header({ search, onSearch, onAddFolder, settings, extra }: HeaderProps) {
   return (
     <header className="flex h-14 shrink-0 items-center gap-3 border-b px-4">
       <div className="flex items-center gap-2">
@@ -35,6 +38,7 @@ export function Header({ search, onSearch, onAddFolder, settings }: HeaderProps)
         <FolderPlusIcon size={15} />
         <span className="hidden sm:inline">Add folder</span>
       </Button>
+      {extra}
       <SettingsMenu {...settings} />
     </header>
   );

@@ -14,7 +14,9 @@
 **Neutrino** is a free and open-source desktop music player in the spirit of
 Winamp — simple, fast, and beautiful — but modern, cross-platform, and
 **local-first**. Your music never leaves your device: there is no account, no
-server, no telemetry, and no network requests beyond opening your own files.
+server, and no telemetry. The only network request Neutrino makes is the
+update check, an anonymous download of `latest.json` from this repository's
+GitHub Releases, which you can turn off in Settings.
 
 Built by [Vanguard Arts Software](https://github.com/VanguardArts).
 

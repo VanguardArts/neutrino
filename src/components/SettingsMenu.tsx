@@ -18,6 +18,9 @@ export interface SettingsMenuProps {
   replayGainPreamp: number;
   onReplayGain: (mode: ReplayGainMode, preampDb: number) => void;
   appVersion: string;
+  onCheckForUpdates: () => void;
+  autoUpdateCheck: boolean;
+  onAutoUpdateCheck: (on: boolean) => void;
 }
 
 /** The settings button and its popover (theme, accent, seek step, ReplayGain). */
@@ -33,6 +36,9 @@ export function SettingsMenu(props: SettingsMenuProps) {
     replayGainPreamp,
     onReplayGain,
     appVersion,
+    onCheckForUpdates,
+    autoUpdateCheck,
+    onAutoUpdateCheck,
   } = props;
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
@@ -191,6 +197,23 @@ export function SettingsMenu(props: SettingsMenuProps) {
               Neutrino{appVersion ? ` ${appVersion}` : ''} — a local-first music player. Your
               library never leaves this device.
             </div>
+            <Button
+              variant="secondary"
+              size="sm"
+              className="mt-2 w-full"
+              onClick={onCheckForUpdates}
+            >
+              Check for updates
+            </Button>
+            <label className="mt-2 flex items-center gap-2 text-xs text-muted-foreground">
+              <input
+                type="checkbox"
+                checked={autoUpdateCheck}
+                onChange={(e) => onAutoUpdateCheck(e.target.checked)}
+                className="h-3.5 w-3.5 accent-primary"
+              />
+              Check for updates automatically
+            </label>
           </div>
         </div>
       )}

@@ -14,6 +14,7 @@ export interface SavedState {
   eqEnabled: boolean;
   replayGainMode: ReplayGainMode;
   replayGainPreamp: number;
+  autoUpdateCheck: boolean;
 }
 
 /** Settings restored from storage, with every field validated. */
@@ -28,6 +29,7 @@ export interface RestoredSettings {
   eq: { gains: number[]; enabled: boolean } | null;
   replayGainMode: ReplayGainMode;
   replayGainPreamp: number;
+  autoUpdateCheck: boolean;
 }
 
 /**
@@ -53,6 +55,7 @@ export function restoreSettings(saved: Partial<SavedState>): RestoredSettings {
         : null,
     replayGainMode: rgMode,
     replayGainPreamp: typeof saved.replayGainPreamp === 'number' ? saved.replayGainPreamp : 0,
+    autoUpdateCheck: saved.autoUpdateCheck !== false,
   };
 }
 

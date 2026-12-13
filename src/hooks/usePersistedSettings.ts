@@ -27,6 +27,10 @@ export function usePersistedSettings(reportError: ErrorReporter, owned: Owned) {
   const [eqEnabled, setEqEnabled] = useState(false);
   const [replayGainMode, setReplayGainMode] = useState<ReplayGainMode>('off');
   const [replayGainPreamp, setReplayGainPreamp] = useState(0);
+  const [autoUpdateCheck, setAutoUpdateCheck] = useState(true);
+  // Becomes true once saved settings are applied, so the background update
+  // check never runs before an opt-out has been read.
+  const [loaded, setLoaded] = useState(false);
   const loadedRef = useRef(false);
 
   // Push EQ changes to the backend and keep local state in sync (clamped).
@@ -77,6 +81,7 @@ export function usePersistedSettings(reportError: ErrorReporter, owned: Owned) {
         setTheme(saved.theme);
         setAccent(saved.accent);
         setSeekStepSecs(saved.seekStepSecs);
+        setAutoUpdateCheck(saved.autoUpdateCheck);
         try {
           await restoreVolume(saved.volume);
         } catch (e) {
@@ -86,6 +91,7 @@ export function usePersistedSettings(reportError: ErrorReporter, owned: Owned) {
         applyReplayGain(saved.replayGainMode, saved.replayGainPreamp);
       }
       loadedRef.current = true;
+      setLoaded(true);
     })();
   }, [applyEq, applyReplayGain, restoreVolume, setFolders, setMode, reportError]);
 
@@ -106,6 +112,7 @@ export function usePersistedSettings(reportError: ErrorReporter, owned: Owned) {
       eqEnabled,
       replayGainMode,
       replayGainPreamp,
+      autoUpdateCheck,
     };
     storeSet(COLLECTION, LIBRARY_KEY, JSON.stringify(body)).catch((e) =>
       reportError('Could not save settings', e),
@@ -121,6 +128,7 @@ export function usePersistedSettings(reportError: ErrorReporter, owned: Owned) {
     eqEnabled,
     replayGainMode,
     replayGainPreamp,
+    autoUpdateCheck,
     reportError,
   ]);
 
@@ -137,5 +145,8 @@ export function usePersistedSettings(reportError: ErrorReporter, owned: Owned) {
     replayGainMode,
     replayGainPreamp,
     applyReplayGain,
+    autoUpdateCheck,
+    setAutoUpdateCheck,
+    loaded,
   };
 }

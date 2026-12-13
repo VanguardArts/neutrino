@@ -1,11 +1,15 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Least-privilege capabilities for the main Neutrino window. File access goes exclusively through Neutrino's own validated commands (src-tauri/src/commands.rs); the webview gets no fs/opener/os plugin access.",
-  "windows": ["main"],
+  "description": "Least-privilege capabilities for the main Neutrino window. File access goes exclusively through Neutrino's own validated commands (src-tauri/src/commands.rs); the webview gets no fs/opener/os plugin access. The updater may check/download/install signed releases from the configured GitHub endpoint and restart the app.",
+  "windows": [
+    "main"
+  ],
   "permissions": [
     "core:default",
     "core:window:allow-set-focus",
-    "dialog:allow-open"
+    "dialog:allow-open",
+    "updater:default",
+    "process:allow-restart"
   ]
 }

@@ -13,6 +13,8 @@ import { useTheme } from './hooks/useTheme';
 import { useGlobalShortcuts } from './hooks/useGlobalShortcuts';
 import { useOpenedFiles } from './hooks/useOpenedFiles';
 import { useTauriEvent } from './hooks/useTauriEvent';
+import { useUpdater } from './hooks/useUpdater';
+import { UpdateButton } from './components/UpdateButton';
 import { Header } from './components/Header';
 import { Sidebar } from './components/Sidebar';
 import { PlaylistHeader, TrackList } from './components/TrackList';
@@ -27,7 +29,7 @@ import { useToast } from './components/Toasts';
  * settings, shortcuts, OS integration) to the layout components.
  */
 export default function App() {
-  const { reportError } = useToast();
+  const { reportError, notify } = useToast();
 
   const playback = usePlayback(reportError);
   const library = useLibrary(reportError);
@@ -41,6 +43,7 @@ export default function App() {
     restoreVolume: playback.restoreVolume,
   });
   useTheme(settings.theme, settings.accent);
+  const updater = useUpdater(reportError, notify, settings.loaded && settings.autoUpdateCheck);
 
   const [appVersion, setAppVersion] = useState('');
   const [editingTrack, setEditingTrack] = useState<Track | null>(null);
@@ -186,7 +189,17 @@ export default function App() {
           replayGainPreamp: settings.replayGainPreamp,
           onReplayGain: settings.applyReplayGain,
           appVersion,
+          onCheckForUpdates: () => void updater.checkNow(),
+          autoUpdateCheck: settings.autoUpdateCheck,
+          onAutoUpdateCheck: settings.setAutoUpdateCheck,
         }}
+        extra={
+          <UpdateButton
+            {...updater}
+            currentVersion={appVersion}
+            onInstall={() => void updater.install()}
+          />
+        }
       />
 
       <div className="flex min-h-0 flex-1">

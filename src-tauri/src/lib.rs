@@ -108,6 +108,10 @@ pub fn run() {
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_os::init())
+        // In-app updates from signed GitHub releases (see `plugins.updater` in
+        // tauri.conf.json), and `relaunch()` after installing one.
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_process::init())
         .setup(|app| {
             // The audio engine is opened once, up front, so the first "play"
             // is immediate. The SQLite store opens lazily on first use.
