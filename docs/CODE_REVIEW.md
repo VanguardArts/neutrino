@@ -87,7 +87,7 @@ the player state, the playback mode, and the tags/art cached per track.
 
 | # | Where | Finding |
 |---|-------|---------|
-| H1 **[partly fixed]** | `commands.rs` (all commands) | **Every command is synchronous, so every command runs on the main thread** (Tauri 2 runs non-`async` commands on the main thread). `scan_folder` on a large library, `play` / `enqueue_next` on Opus/WavPack/APE (which decode the **whole file** before returning), `playlist_get` (one tag read per entry), and `track_artwork` all freeze the window and the OS event loop while they run. *Fixed:* the I/O-only commands (`scan_folder`, `read_track`, `track_artwork`, `track_metadata`, `write_track_metadata`, `playlist_get`, `playlist_add_tracks`) now run on the async runtime's blocking pool. *Deferred:* `play` / `enqueue_next` still decode under the player lock. Making them non-blocking needs the decode moved out of the lock plus a cancellation design (ROADMAP R1). |
+| H1 **[partly fixed]** | `commands.rs` (all commands) | **Every command is synchronous, so every command runs on the main thread** (Tauri 2 runs non-`async` commands on the main thread). `scan_folder` on a large library, `play` / `enqueue_next` on Opus/WavPack/APE (which decode the **whole file** before returning), `playlist_get` (one tag read per entry), and `track_artwork` all freeze the window and the OS event loop while they run. *Fixed:* the I/O-only commands (`scan_folder`, `read_track`, `track_artwork`, `track_metadata`, `write_track_metadata`, `playlist_get`) now run on the async runtime's blocking pool. *Deferred:* `play` / `enqueue_next` still decode under the player lock. Making them non-blocking needs the decode moved out of the lock plus a cancellation design (ROADMAP R1). |
 | H2 | `decoder.rs` `decode_opus`, `decode_wavpack`, `decode_ape` | **Whole-file in-memory decode.** One hour of 48 kHz stereo audio is about 690 MB of `i16`. `decode_wavpack` also keeps the full compressed file in memory. A long DJ mix or an audiobook in `.opus` can exhaust memory, and the preroll doubles peak memory during the transition. Needs streaming adapters (ROADMAP R2). |
 | H3 **[fixed]** | `playlist.rs` `get`; `App.tsx` `appendToPlaylist` | **Silent playlist data loss.** `playlist_get` drops entries whose files do not exist. `appendToPlaylist` then rebuilds the stored path list *from the filtered tracks* and writes it back. If a playlist points at an unmounted external drive or network share, adding one track permanently deletes every entry on that drive. *Fixed:* a backend `playlist_add_tracks` appends to the *stored* paths. |
 | H4 **[fixed]** | `App.tsx` track-list render | **O(n²) render on every poll tick.** Each row calls `displayed.findIndex(...)`. The 500 ms `getState` poll calls `setPlayer(s)` with a fresh object every time, even when nothing changed, so the 1 627-line component re-renders the whole track list twice a second. With 10 000 tracks that is about 10⁸ comparisons per render. *Fixed:* the row index comes from `map`, and the poll keeps the previous object when nothing changed. Virtualizing the list is still a roadmap item. |
@@ -176,7 +176,7 @@ the player state, the playback mode, and the tags/art cached per track.
   components (`Header` + `SettingsMenu`, `Sidebar`, `TrackList`,
   `PlaylistHeader`, `NowPlaying`, `Transport`) and hooks (`usePlayback`,
   `useLibrary`, `usePlaylists`, `usePersistedSettings`, `useTheme`,
-  `useGlobalShortcuts`, `useMediaControls`, `useOpenedFiles`). The pure helpers
+  `useGlobalShortcuts`, `useOpenedFiles`, `useTauriEvent`). The pure helpers
   live in `src/lib/`. Behaviour is identical.
 * **State management.** Plain React state plus refs mirrored by effects. The
   ref-mirroring pattern (`xRef.current = x` in an effect) means callbacks read
@@ -189,10 +189,11 @@ the player state, the playback mode, and the tags/art cached per track.
   string with no auto-dismiss. There was no error boundary, so a render
   exception blanked the window. *Fixed:* an `ErrorBoundary` with a recovery
   screen, a toast queue (`ToastProvider` / `useToast`) with auto-dismiss and
-  de-duplication, and every former silent catch routed through
-  `reportError(context, err)`. The transient 500 ms poll errors are the one
-  intentional exception: they are counted and reported only after repeated
-  failures.
+  de-duplication, and every user-facing silent catch routed through
+  `reportError(context, err)`. Deliberate exceptions: the 500 ms poll
+  reports only after 10 consecutive failures; artwork and version lookups
+  log a console warning (cosmetic); and the visualizer's 30 Hz spectrum poll
+  stays silent.
 * **Structured Rust errors [fixed].** Commands returned `Result<_, String>`.
   They now return `Result<_, AppError>`, which serializes as
   `{ kind, message }` (`kind` ∈ `notFound | invalidInput | io | decode |
@@ -227,7 +228,7 @@ the player state, the playback mode, and the tags/art cached per track.
 | Piece | Before | Now |
 |-------|--------|-----|
 | Rust unit tests | none | decoder helpers, APE PCM conversion, ReplayGain parsing, tag pair parsing, MIME sniffing, EQ coefficients (DC gain, Nyquist guard, identity), spectrum windowing, band edges and ring buffer, gain-source clamping, path resolution, playlists and store (in-memory/tempdir), media URL encoding |
-| Frontend tests | none | Vitest: `format`, `tracks` (sort/merge/folder), `queue` (next/prev/preroll), `keyboard`, `errors` |
+| Frontend tests | none | Vitest (36 tests): `format`, `tracks`, `queue` (next/prev/preroll/mode), `keyboard`, `settings` (restore/validate), `player` (poll de-dup), `errors` |
 | CI lint and format | `cargo check` + `npm run build` only | `cargo fmt --check`, `cargo clippy --all-targets -D warnings`, `cargo test`, ESLint, Prettier `--check`, Vitest |
 | CHANGELOG | none | `CHANGELOG.md` (0.1.0 → 0.3.1, from git history) |
 | CONTRIBUTING | none | `CONTRIBUTING.md` |

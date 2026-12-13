@@ -177,6 +177,10 @@ The web UI talks to a small set of Rust commands (`scan_folder`, `play`,
 and file I/O happens natively; the frontend never touches the filesystem
 directly.
 
+See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for the design and audio
+pipeline, [`CONTRIBUTING.md`](CONTRIBUTING.md) for the development workflow,
+and [`CHANGELOG.md`](CHANGELOG.md) for release history.
+
 ## 📜 License
 
 Neutrino is free and open-source software, licensed under the
