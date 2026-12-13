@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Button } from './ui/button';
 import { cn } from './lib/utils';
 import { trackMetadata, writeTrackMetadata } from './tauri';
+import { errorMessage } from './lib/errors';
 import type { EditableTags, Track, TrackMetadata } from './types';
 import { PencilIcon, TagIcon, XIcon } from './icons';
 
@@ -71,7 +72,7 @@ export function MetadataEditor({
         setEdits(m.editable);
       })
       .catch((e) => {
-        if (!cancelled) setError(String(e));
+        if (!cancelled) setError(errorMessage(e));
       });
     return () => {
       cancelled = true;
@@ -95,7 +96,7 @@ export function MetadataEditor({
       onSaved();
       onClose();
     } catch (e) {
-      setError(String(e));
+      setError(errorMessage(e));
       setSaving(false);
     }
   };
