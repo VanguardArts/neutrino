@@ -5,7 +5,6 @@ import type { MediaControlAction, Track } from './types';
 import { isTauri } from './tauri';
 import { isUnderFolder } from './lib/tracks';
 import { cycleMode, modeFromRepeat } from './lib/queue';
-import { describeError } from './lib/errors';
 import { usePlayback } from './hooks/usePlayback';
 import { useLibrary } from './hooks/useLibrary';
 import { usePlaylists } from './hooks/usePlaylists';
@@ -21,18 +20,14 @@ import { NowPlaying } from './components/NowPlaying';
 import { Transport } from './components/Transport';
 import { MetadataEditor } from './MetadataEditor';
 import { Equalizer } from './Equalizer';
-import { XIcon } from './icons';
+import { useToast } from './components/Toasts';
 
 /**
  * Composition root: wires the feature hooks (playback, library, playlists,
  * settings, shortcuts, OS integration) to the layout components.
  */
 export default function App() {
-  const [error, setError] = useState<string | null>(null);
-  const reportError = useCallback((context: string, e: unknown) => {
-    console.error(`[neutrino] ${context}:`, e);
-    setError(describeError(context, e));
-  }, []);
+  const { reportError } = useToast();
 
   const playback = usePlayback(reportError);
   const library = useLibrary(reportError);
@@ -276,15 +271,6 @@ export default function App() {
           onChange={settings.applyEq}
           onClose={() => setEqOpen(false)}
         />
-      )}
-
-      {error && (
-        <div className="fixed bottom-24 left-1/2 -translate-x-1/2 rounded-md border border-destructive bg-card px-4 py-2 text-xs text-destructive-foreground shadow-lg">
-          {error}
-          <button onClick={() => setError(null)} className="ml-3" aria-label="Dismiss error">
-            <XIcon size={12} />
-          </button>
-        </div>
       )}
     </div>
   );
