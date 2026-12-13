@@ -55,30 +55,39 @@ export function usePersistedSettings(reportError: ErrorReporter, owned: Owned) {
 
   const { setFolders, setMode, restoreVolume } = owned;
 
-  // Load the persisted settings once.
+  // Load the persisted settings once. Persistence is only enabled after a
+  // successful load: if the stored blob can't be read or parsed, saving
+  // defaults over it would silently wipe the user's folders and settings.
   useEffect(() => {
     if (!isTauri) return;
     (async () => {
+      let raw: string | null;
+      let parsed: Partial<SavedState> | null = null;
       try {
-        const raw = await storeGet(COLLECTION, LIBRARY_KEY);
-        if (raw) {
-          const saved = restoreSettings(JSON.parse(raw) as Partial<SavedState>);
-          setFolders(saved.folders);
-          setMode(saved.mode);
-          setTheme(saved.theme);
-          setAccent(saved.accent);
-          setSeekStepSecs(saved.seekStepSecs);
-          await restoreVolume(saved.volume);
-          if (saved.eq) applyEq(saved.eq.gains, saved.eq.enabled);
-          applyReplayGain(saved.replayGainMode, saved.replayGainPreamp);
-        }
-      } catch {
-        /* first run */
-      } finally {
-        loadedRef.current = true;
+        raw = await storeGet(COLLECTION, LIBRARY_KEY);
+        if (raw) parsed = JSON.parse(raw) as Partial<SavedState>;
+      } catch (e) {
+        reportError('Could not load your settings (changes will not be saved this session)', e);
+        return;
       }
+      if (parsed && typeof parsed === 'object') {
+        const saved = restoreSettings(parsed);
+        setFolders(saved.folders);
+        setMode(saved.mode);
+        setTheme(saved.theme);
+        setAccent(saved.accent);
+        setSeekStepSecs(saved.seekStepSecs);
+        try {
+          await restoreVolume(saved.volume);
+        } catch (e) {
+          reportError('Could not restore the volume', e);
+        }
+        if (saved.eq) applyEq(saved.eq.gains, saved.eq.enabled);
+        applyReplayGain(saved.replayGainMode, saved.replayGainPreamp);
+      }
+      loadedRef.current = true;
     })();
-  }, [applyEq, applyReplayGain, restoreVolume, setFolders, setMode]);
+  }, [applyEq, applyReplayGain, restoreVolume, setFolders, setMode, reportError]);
 
   const { folders, mode, volume } = owned;
 

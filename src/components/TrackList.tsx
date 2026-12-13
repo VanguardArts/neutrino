@@ -126,15 +126,25 @@ export function TrackList({
 
   return (
     <>
-      {tracks.map((track) => {
+      {/* The row index comes from map(): looking it up with findIndex made
+          every render O(n²) in the track count. */}
+      {tracks.map((track, listIndex) => {
         const active = track.path === currentPath;
         const isSelected = selected.has(track.path);
-        const listIndex = tracks.findIndex((t) => t.path === track.path);
         return (
           <button
             key={track.path}
             onClick={(e) => handleClick(track, listIndex, e)}
             onDoubleClick={() => onPlay(track)}
+            onKeyDown={(e) => {
+              // Keyboard equivalent of double-click.
+              if (e.key === 'Enter') {
+                e.preventDefault();
+                onPlay(track);
+              }
+            }}
+            aria-current={active ? 'true' : undefined}
+            aria-pressed={isSelected}
             className={cn(
               'flex w-full items-center gap-3 border-b border-border/60 px-4 py-2 text-left transition-colors hover:bg-secondary',
               active && 'bg-secondary',

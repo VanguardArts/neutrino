@@ -29,6 +29,7 @@ export function NowPlaying({ track, artwork, isPlaying, onEditTags }: NowPlaying
                 <button
                   key={v.id}
                   onClick={() => setFrameView(v.id)}
+                  aria-pressed={frameView === v.id}
                   className={cn(
                     'rounded px-1 py-1 text-xs capitalize transition-colors',
                     frameView === v.id
@@ -59,6 +60,7 @@ export function NowPlaying({ track, artwork, isPlaying, onEditTags }: NowPlaying
                         <button
                           key={s.id}
                           onClick={() => setVisualizerStyle(s.id)}
+                          aria-pressed={visualizerStyle === s.id}
                           className={cn(
                             'px-2 py-1 text-[0.6rem] uppercase tracking-wide transition-colors',
                             visualizerStyle === s.id

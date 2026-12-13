@@ -152,12 +152,19 @@ export function Visualizer({ style, live, artwork }: Props) {
   useEffect(() => {
     if (!live) return;
     let cancelled = false;
+    // Skip a tick while the previous request is still in flight, so a slow
+    // IPC round-trip can't pile up requests at 30 Hz.
+    let inFlight = false;
     const poll = async () => {
+      if (inFlight) return;
+      inFlight = true;
       try {
         const frame = await getSpectrum();
         if (!cancelled) frameRef.current = frame;
       } catch {
         /* transient — the visualizer just rests */
+      } finally {
+        inFlight = false;
       }
     };
     void poll();

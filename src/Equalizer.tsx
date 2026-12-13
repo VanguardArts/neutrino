@@ -59,9 +59,16 @@ export function Equalizer({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="flex w-full max-w-md flex-col overflow-hidden rounded-lg border bg-card text-foreground shadow-xl">
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="equalizer-title"
+        className="flex w-full max-w-md flex-col overflow-hidden rounded-lg border bg-card text-foreground shadow-xl"
+      >
         <div className="flex items-center gap-2 border-b px-4 py-3">
-          <span className="text-sm font-medium">Equalizer</span>
+          <span id="equalizer-title" className="text-sm font-medium">
+            Equalizer
+          </span>
           <label className="ml-auto flex items-center gap-2 text-xs text-muted-foreground">
             <input
               type="checkbox"

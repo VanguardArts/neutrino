@@ -63,13 +63,17 @@ export function SettingsMenu(props: SettingsMenuProps) {
         title="Settings"
         aria-label="Settings"
         aria-expanded={open}
-        aria-haspopup="menu"
+        aria-haspopup="dialog"
       >
         <SettingsIcon size={18} />
       </Button>
 
       {open && (
-        <div className="absolute right-0 top-full z-50 mt-2 w-72 rounded-lg border bg-popover p-3 text-foreground shadow-lg">
+        <div
+          role="dialog"
+          aria-label="Settings"
+          className="absolute right-0 top-full z-50 mt-2 w-72 rounded-lg border bg-popover p-3 text-foreground shadow-lg"
+        >
           <div className="mb-3">
             <div className="caption mb-2">Theme</div>
             <div className="flex gap-1 rounded-md bg-secondary p-0.5">
@@ -77,6 +81,7 @@ export function SettingsMenu(props: SettingsMenuProps) {
                 <button
                   key={t}
                   onClick={() => onTheme(t)}
+                  aria-pressed={theme === t}
                   className={cn(
                     'flex-1 rounded px-1 py-1 text-xs capitalize transition-colors',
                     theme === t
@@ -99,6 +104,7 @@ export function SettingsMenu(props: SettingsMenuProps) {
                   <button
                     key={a}
                     onClick={() => onAccent(a)}
+                    aria-pressed={active}
                     title={a}
                     aria-label={`${a} accent`}
                     className={cn(
@@ -124,6 +130,7 @@ export function SettingsMenu(props: SettingsMenuProps) {
                   <button
                     key={v}
                     onClick={() => onSeekStep(v)}
+                    aria-pressed={active}
                     className={cn(
                       'rounded px-2 py-0.5 text-xs tabular transition-colors',
                       active
@@ -146,6 +153,7 @@ export function SettingsMenu(props: SettingsMenuProps) {
                 <button
                   key={m}
                   onClick={() => onReplayGain(m, replayGainPreamp)}
+                  aria-pressed={replayGainMode === m}
                   className={cn(
                     'flex-1 rounded px-1 py-1 text-xs capitalize transition-colors',
                     replayGainMode === m

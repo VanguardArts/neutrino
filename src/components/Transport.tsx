@@ -122,6 +122,7 @@ export function Transport(props: TransportProps) {
         <div className="flex w-40 items-center justify-end gap-2">
           <button
             onClick={props.onToggleMute}
+            aria-pressed={player.volume === 0}
             className="text-muted-foreground hover:text-foreground"
             title="Mute"
             aria-label="Mute"

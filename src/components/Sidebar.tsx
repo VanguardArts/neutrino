@@ -77,14 +77,20 @@ export function Sidebar(props: SidebarProps) {
             )}
             title={f}
           >
-            <FolderIcon size={13} className="shrink-0" />
-            <span className="truncate">{folderLabel(f)}</span>
+            <button
+              type="button"
+              className="flex min-w-0 flex-1 items-center gap-2 text-left"
+              aria-current={activePlaylistId === null && activeFolder === f ? 'true' : undefined}
+            >
+              <FolderIcon size={13} className="shrink-0" />
+              <span className="truncate">{folderLabel(f)}</span>
+            </button>
             <button
               onClick={(e) => {
                 e.stopPropagation();
                 onRemoveFolder(f);
               }}
-              className="ml-auto shrink-0 opacity-0 transition-opacity group-hover:opacity-100"
+              className="ml-auto shrink-0 opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100"
               aria-label={`Remove ${f}`}
               title="Remove folder"
             >
@@ -140,17 +146,23 @@ export function Sidebar(props: SidebarProps) {
               activePlaylistId === pl.id && 'bg-secondary text-foreground',
             )}
           >
-            <ListMusicIcon size={13} className="shrink-0" />
-            <span className="truncate">{pl.name}</span>
-            <span className="ml-auto shrink-0 text-[0.6rem] tabular text-muted-foreground">
-              {pl.trackCount}
-            </span>
+            <button
+              type="button"
+              className="flex min-w-0 flex-1 items-center gap-2 text-left"
+              aria-current={activePlaylistId === pl.id ? 'true' : undefined}
+            >
+              <ListMusicIcon size={13} className="shrink-0" />
+              <span className="truncate">{pl.name}</span>
+              <span className="ml-auto shrink-0 text-[0.6rem] tabular text-muted-foreground">
+                {pl.trackCount}
+              </span>
+            </button>
             <button
               onClick={(e) => {
                 e.stopPropagation();
                 onDeletePlaylist(pl.id);
               }}
-              className="shrink-0 opacity-0 transition-opacity group-hover:opacity-100"
+              className="shrink-0 opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100"
               aria-label={`Delete ${pl.name}`}
               title="Delete playlist"
             >

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { PlaybackMode, PlayerState, Track } from '../types';
 import { nextIndex, prerollIndex, prevIndex } from '../lib/queue';
+import { samePlayerState } from '../lib/player';
 import {
   enqueueNext,
   getState,
@@ -138,7 +139,9 @@ export function usePlayback(reportError: ErrorReporter) {
         const s = await getState();
         pollFailuresRef.current = 0;
         const prevPath = playerRef.current.path;
-        setPlayer(s);
+        // Keep the previous object when nothing changed, so an idle or paused
+        // player doesn't re-render the whole tree twice a second.
+        setPlayer((p) => (samePlayerState(p, s) ? p : s));
 
         let current = indexRef.current;
         if (s.path && s.path !== prevPath) {

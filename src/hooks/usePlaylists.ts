@@ -3,13 +3,13 @@ import { open } from '@tauri-apps/plugin-dialog';
 import type { Playlist, PlaylistInfo } from '../types';
 import { AUDIO_EXTENSIONS } from '../lib/constants';
 import {
+  addPlaylistTracks,
   createPlaylist,
   deletePlaylist,
   getPlaylist,
   isTauri,
   listPlaylists,
   scanFolder,
-  setPlaylistTracks,
 } from '../tauri';
 import type { ErrorReporter } from './usePlayback';
 
@@ -75,15 +75,15 @@ export function usePlaylists(reportError: ErrorReporter) {
     }
   };
 
-  // Append track paths to the active playlist (deduped, order preserved).
+  // Append track paths to the active playlist. The backend appends to the
+  // *stored* list, so entries hidden because their file is missing (an
+  // unmounted drive) are not dropped, which rebuilding the list here did.
   const appendToPlaylist = async (paths: string[]) => {
     if (!activePlaylist) return;
-    const existing = new Set(activePlaylist.tracks.map((t) => t.path));
-    const merged = activePlaylist.tracks.map((t) => t.path);
-    for (const p of paths) if (!existing.has(p)) merged.push(p);
     try {
-      await setPlaylistTracks(activePlaylist.id, merged);
+      await addPlaylistTracks(activePlaylist.id, paths);
       await openPlaylist(activePlaylist.id);
+      await refreshPlaylists();
     } catch (e) {
       reportError('Could not add to the playlist', e);
     }

@@ -29,7 +29,13 @@ export function useLibrary(reportError: ErrorReporter) {
 
   // Rescan every folder whenever the folder list changes.
   useEffect(() => {
-    if (!isTauri || folders.length === 0) return;
+    if (!isTauri) return;
+    if (folders.length === 0) {
+      // Removing the last folder must drop its tracks too (only externally
+      // opened files remain).
+      setTracks(openedTracksRef.current);
+      return;
+    }
     let cancelled = false;
     (async () => {
       setScanning(true);

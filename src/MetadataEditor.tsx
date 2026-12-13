@@ -112,11 +112,18 @@ export function MetadataEditor({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="flex max-h-[85vh] w-full max-w-lg flex-col overflow-hidden rounded-lg border bg-card text-foreground shadow-xl">
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="tag-editor-title"
+        className="flex max-h-[85vh] w-full max-w-lg flex-col overflow-hidden rounded-lg border bg-card text-foreground shadow-xl"
+      >
         <div className="flex items-center gap-2 border-b px-4 py-3">
           <TagIcon size={16} className="text-primary" />
           <div className="min-w-0 flex-1">
-            <div className="text-sm font-medium">Edit tags</div>
+            <div id="tag-editor-title" className="text-sm font-medium">
+              Edit tags
+            </div>
             <div className="truncate text-xs text-muted-foreground">{track.fileName}</div>
           </div>
           <button
