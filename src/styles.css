@@ -159,6 +159,12 @@
   background-color: color-mix(in oklch, var(--primary) 22%, transparent);
 }
 
+/* While tracks are dragged, every element under the pointer shows the same cursor. */
+.track-dragging,
+.track-dragging * {
+  cursor: grabbing !important;
+}
+
 /* Thin scrollbars, quiet and consistent with the theme. */
 * {
   scrollbar-width: thin;

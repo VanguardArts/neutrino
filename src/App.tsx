@@ -13,7 +13,9 @@ import { useTheme } from './hooks/useTheme';
 import { useGlobalShortcuts } from './hooks/useGlobalShortcuts';
 import { useOpenedFiles } from './hooks/useOpenedFiles';
 import { useTauriEvent } from './hooks/useTauriEvent';
+import { useTrackDrag } from './hooks/useTrackDrag';
 import { useUpdater } from './hooks/useUpdater';
+import { DragLabel } from './components/DragLabel';
 import { UpdateButton } from './components/UpdateButton';
 import { Header } from './components/Header';
 import { Sidebar } from './components/Sidebar';
@@ -33,7 +35,7 @@ export default function App() {
 
   const playback = usePlayback(reportError);
   const library = useLibrary(reportError);
-  const pl = usePlaylists(reportError);
+  const pl = usePlaylists(reportError, notify);
   const settings = usePersistedSettings(reportError, {
     folders: library.folders,
     setFolders: library.setFolders,
@@ -157,6 +159,21 @@ export default function App() {
     reportError('OS media controls unavailable', e),
   );
 
+  // Tracks dragged from the list. Dropped on "new playlist", they wait here
+  // until the sidebar's name box is submitted or cancelled.
+  const [droppedPaths, setDroppedPaths] = useState<string[]>([]);
+  const startDrag = useTrackDrag((dragged, target) => {
+    const paths = dragged.map((t) => t.path);
+    if (target.kind === 'new') setDroppedPaths(paths);
+    else void pl.addTracksTo(target.id, paths);
+  });
+  const createPlaylist = async (name: string) => {
+    if (droppedPaths.length === 0) return pl.create(name);
+    const created = await pl.createWithTracks(name, droppedPaths);
+    if (created) setDroppedPaths([]);
+    return created;
+  };
+
   const { closePlaylist, openPlaylist } = pl;
   const showLibrary = () => {
     closePlaylist();
@@ -219,7 +236,9 @@ export default function App() {
           onRemoveFolder={library.removeFolder}
           onOpenPlaylist={(id) => void openPlaylist(id)}
           onDeletePlaylist={(id) => void pl.remove(id)}
-          onCreatePlaylist={pl.create}
+          onCreatePlaylist={createPlaylist}
+          droppedTrackCount={droppedPaths.length}
+          onCancelCreate={() => setDroppedPaths([])}
         />
 
         <main className="flex min-w-0 flex-1 flex-col">
@@ -240,6 +259,7 @@ export default function App() {
                 libraryEmpty={tracks.length === 0}
                 onPlay={playTrack}
                 onAddFolder={library.addFolder}
+                onStartDrag={startDrag}
               />
             </div>
           </div>
@@ -268,6 +288,8 @@ export default function App() {
         onToggleMute={() => void playback.toggleMute()}
         onVolume={(v) => void playback.onVolume(v)}
       />
+
+      <DragLabel />
 
       {editingTrack && (
         <MetadataEditor

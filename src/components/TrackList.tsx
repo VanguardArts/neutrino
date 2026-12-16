@@ -3,6 +3,8 @@ import type { MouseEvent as ReactMouseEvent } from 'react';
 import { Button } from '../ui/button';
 import { Empty } from '../ui/empty';
 import { cn } from '../lib/utils';
+import { tracksForAction } from '../lib/drag';
+import type { StartTrackDrag } from '../hooks/useTrackDrag';
 import { formatTime } from '../lib/format';
 import type { Playlist, Track } from '../types';
 import { FolderPlusIcon, ListMusicIcon, MusicNoteIcon, PlusIcon } from '../icons';
@@ -47,11 +49,13 @@ interface TrackListProps {
   libraryEmpty: boolean;
   onPlay: (track: Track) => void;
   onAddFolder: () => void;
+  onStartDrag: StartTrackDrag;
 }
 
 /**
  * The main track list. Single click selects (plain = one, Ctrl/Cmd = toggle,
- * Shift = range); double click plays.
+ * Shift = range); double click plays; dragging takes the selection (or the
+ * pressed row, if it is not selected) to a playlist in the sidebar.
  */
 export function TrackList({
   tracks,
@@ -60,6 +64,7 @@ export function TrackList({
   libraryEmpty,
   onPlay,
   onAddFolder,
+  onStartDrag,
 }: TrackListProps) {
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const anchorRef = useRef(-1);
@@ -135,6 +140,7 @@ export function TrackList({
           <button
             key={track.path}
             onClick={(e) => handleClick(track, listIndex, e)}
+            onPointerDown={(e) => onStartDrag(e, () => tracksForAction(tracks, selected, track))}
             onDoubleClick={() => onPlay(track)}
             onKeyDown={(e) => {
               // Keyboard equivalent of double-click.
