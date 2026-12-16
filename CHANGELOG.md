@@ -10,6 +10,8 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **Drag tracks to playlists.** Drag a track, or the whole selection, from
   the track list onto a playlist in the sidebar. Dropping on "New playlist"
   creates one with those tracks. Duplicates are skipped.
+- **"Add to playlist" menu.** Right-click a track or selection (or press the
+  Menu key) to add it to a playlist or a new one.
 
 ## [0.4.1] — 2026-12-13
 

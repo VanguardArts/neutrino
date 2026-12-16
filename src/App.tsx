@@ -260,6 +260,9 @@ export default function App() {
                 onPlay={playTrack}
                 onAddFolder={library.addFolder}
                 onStartDrag={startDrag}
+                playlists={pl.playlists.filter((p) => p.id !== pl.activePlaylistId)}
+                onAddToPlaylist={(id, paths) => void pl.addTracksTo(id, paths)}
+                onCreatePlaylistWith={pl.createWithTracks}
               />
             </div>
           </div>
