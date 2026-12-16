@@ -6,6 +6,8 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.5.0] — 2026-12-16
+
 ### Added
 - **Drag tracks to playlists.** Drag a track, or the whole selection, from
   the track list onto a playlist in the sidebar. Dropping on "New playlist"
@@ -155,7 +157,8 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   shuffle/repeat modes, a local SQLite store, and installers for Windows,
   macOS, and Linux.
 
-[Unreleased]: https://github.com/VanguardArts/neutrino/compare/v0.4.1...HEAD
+[Unreleased]: https://github.com/VanguardArts/neutrino/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/VanguardArts/neutrino/compare/v0.4.1...v0.5.0
 [0.4.1]: https://github.com/VanguardArts/neutrino/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/VanguardArts/neutrino/compare/v0.3.1...v0.4.0
 [0.3.1]: https://github.com/VanguardArts/neutrino/compare/v0.3.0...v0.3.1
