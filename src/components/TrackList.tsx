@@ -1,10 +1,13 @@
-import { useRef, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import type { MouseEvent as ReactMouseEvent } from 'react';
 import { Button } from '../ui/button';
 import { Empty } from '../ui/empty';
 import { cn } from '../lib/utils';
+import { tracksForAction } from '../lib/drag';
+import type { StartTrackDrag } from '../hooks/useTrackDrag';
 import { formatTime } from '../lib/format';
-import type { Playlist, Track } from '../types';
+import type { Playlist, PlaylistInfo, Track } from '../types';
+import { AddToPlaylistMenu } from './AddToPlaylistMenu';
 import { FolderPlusIcon, ListMusicIcon, MusicNoteIcon, PlusIcon } from '../icons';
 
 /** The bar above an open playlist. */
@@ -47,11 +50,26 @@ interface TrackListProps {
   libraryEmpty: boolean;
   onPlay: (track: Track) => void;
   onAddFolder: () => void;
+  onStartDrag: StartTrackDrag;
+  /** Playlists offered in the context menu. */
+  playlists: PlaylistInfo[];
+  onAddToPlaylist: (id: string, paths: string[]) => void;
+  onCreatePlaylistWith: (name: string, paths: string[]) => Promise<boolean>;
+}
+
+interface MenuState {
+  x: number;
+  y: number;
+  paths: string[];
+  /** Gets the focus back when the menu closes. */
+  row: HTMLElement;
 }
 
 /**
  * The main track list. Single click selects (plain = one, Ctrl/Cmd = toggle,
- * Shift = range); double click plays.
+ * Shift = range); double click plays; dragging takes the selection (or the
+ * pressed row, if it is not selected) to a playlist in the sidebar, and
+ * right-click (or the Menu key) offers the same from a menu.
  */
 export function TrackList({
   tracks,
@@ -60,9 +78,38 @@ export function TrackList({
   libraryEmpty,
   onPlay,
   onAddFolder,
+  onStartDrag,
+  playlists,
+  onAddToPlaylist,
+  onCreatePlaylistWith,
 }: TrackListProps) {
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const anchorRef = useRef(-1);
+  const [menu, setMenu] = useState<MenuState | null>(null);
+  const menuRow = menu?.row;
+  const closeMenu = useCallback(() => {
+    setMenu(null);
+    menuRow?.focus({ preventScroll: true });
+  }, [menuRow]);
+
+  const openMenu = (track: Track, listIndex: number, e: ReactMouseEvent<HTMLButtonElement>) => {
+    e.preventDefault();
+    // Right-clicking outside the selection selects that row, as file managers do.
+    if (!selected.has(track.path)) {
+      setSelected(new Set([track.path]));
+      anchorRef.current = listIndex;
+    }
+    // Opened from the keyboard, the event may carry no position.
+    const row = e.currentTarget;
+    const box = row.getBoundingClientRect();
+    const fromKeyboard = e.clientX === 0 && e.clientY === 0;
+    setMenu({
+      x: fromKeyboard ? box.left + 48 : e.clientX,
+      y: fromKeyboard ? box.bottom : e.clientY,
+      paths: tracksForAction(tracks, selected, track).map((t) => t.path),
+      row,
+    });
+  };
 
   const handleClick = (track: Track, listIndex: number, e: ReactMouseEvent<HTMLButtonElement>) => {
     const anchor = anchorRef.current;
@@ -135,6 +182,8 @@ export function TrackList({
           <button
             key={track.path}
             onClick={(e) => handleClick(track, listIndex, e)}
+            onPointerDown={(e) => onStartDrag(e, () => tracksForAction(tracks, selected, track))}
+            onContextMenu={(e) => openMenu(track, listIndex, e)}
             onDoubleClick={() => onPlay(track)}
             onKeyDown={(e) => {
               // Keyboard equivalent of double-click.
@@ -176,6 +225,17 @@ export function TrackList({
           </button>
         );
       })}
+      {menu && (
+        <AddToPlaylistMenu
+          x={menu.x}
+          y={menu.y}
+          trackCount={menu.paths.length}
+          playlists={playlists}
+          onAdd={(id) => onAddToPlaylist(id, menu.paths)}
+          onCreate={(name) => onCreatePlaylistWith(name, menu.paths)}
+          onClose={closeMenu}
+        />
+      )}
     </>
   );
 }

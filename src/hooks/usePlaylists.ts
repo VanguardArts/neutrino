@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { open } from '@tauri-apps/plugin-dialog';
 import type { Playlist, PlaylistInfo } from '../types';
 import { AUDIO_EXTENSIONS } from '../lib/constants';
+import { addedMessage } from '../lib/drag';
 import {
   addPlaylistTracks,
   createPlaylist,
@@ -14,7 +15,7 @@ import {
 import type { ErrorReporter } from './usePlayback';
 
 /** Named playlists: the list, the open one, and add/remove operations. */
-export function usePlaylists(reportError: ErrorReporter) {
+export function usePlaylists(reportError: ErrorReporter, notify: (message: string) => void) {
   const [playlists, setPlaylists] = useState<PlaylistInfo[]>([]);
   const [activePlaylistId, setActivePlaylistId] = useState<string | null>(null);
   const [activePlaylist, setActivePlaylist] = useState<Playlist | null>(null);
@@ -89,6 +90,39 @@ export function usePlaylists(reportError: ErrorReporter) {
     }
   };
 
+  /** Adds tracks to any playlist without leaving the current view. */
+  const addTracksTo = async (id: string, paths: string[]) => {
+    try {
+      const before = (await listPlaylists()).find((p) => p.id === id)?.trackCount ?? 0;
+      const info = await addPlaylistTracks(id, paths);
+      notify(addedMessage(info.name, paths.length, info.trackCount - before));
+      if (id === activePlaylistId) {
+        const updated = await getPlaylist(id);
+        // Another view may have been opened in the meantime.
+        setActivePlaylist((open) => (open?.id === id ? updated : open));
+      }
+    } catch (e) {
+      reportError('Could not add to the playlist', e);
+    }
+    await refreshPlaylists();
+  };
+
+  /**
+   * Creates a playlist containing `paths` without leaving the current view.
+   * Resolves `true` once the playlist exists, even if adding to it failed
+   * (which is reported), so that retrying does not create a second one.
+   */
+  const createWithTracks = async (name: string, paths: string[]): Promise<boolean> => {
+    try {
+      const info = await createPlaylist(name);
+      await addTracksTo(info.id, paths);
+      return true;
+    } catch (e) {
+      reportError('Could not create the playlist', e);
+      return false;
+    }
+  };
+
   const addFiles = async () => {
     if (!isTauri || !activePlaylist) return;
     try {
@@ -129,6 +163,8 @@ export function usePlaylists(reportError: ErrorReporter) {
     openPlaylist,
     closePlaylist,
     create,
+    createWithTracks,
+    addTracksTo,
     remove,
     addFiles,
     addFolder,

@@ -46,8 +46,8 @@ Built by [Vanguard Arts Software](https://github.com/VanguardArts).
   and edit the standard fields (title, artist, album, album artist, genre,
   year, track, disc, composer, comment), written back natively via `lofty`
   without re-encoding the audio.
-- **Playlists** — create, open, and delete named playlists; add tracks by
-  selection, with their own playback queue.
+- **Playlists** — create, open, and delete named playlists; drag tracks onto
+  them from the library, right-click to add, or add files and whole folders.
 - **10-band equalizer** — real-time biquad DSP with presets, applied in the
   native playback engine (no re-encode).
 - **ReplayGain** — loudness normalization from embedded track/album ReplayGain
