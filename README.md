@@ -18,7 +18,7 @@ server, and no telemetry. The only network request Neutrino makes is the
 update check, an anonymous download of `latest.json` from this repository's
 GitHub Releases, which you can turn off in Settings.
 
-Built by [Vanguard Arts Software](https://github.com/VanguardArts).
+Built by [Vanguard Arts SRL](https://vanguardarts.vip/).
 
 ---
 
@@ -79,13 +79,13 @@ Download the **`.msi`** (or **`-setup.exe`**), run it, and allow the unsigned-ap
 prompt if one appears.
 
 ### 🍎 macOS
-Download the **`.dmg`** for your chip (Apple Silicon or Intel) and drag Neutrino
+Download the universal **`.dmg`** (Apple Silicon and Intel) and drag Neutrino
 into Applications. Right-click → **Open** if Gatekeeper warns.
 
 ### 🐧 Linux
-- **AppImage** — works on any modern distro: `chmod +x neutrino_*_amd64.AppImage && ./neutrino_*_amd64.AppImage`
-- **Debian / Ubuntu / Mint** (`.deb`): `sudo apt install ./neutrino_*_amd64.deb`
-- **Fedora / RHEL / openSUSE** (`.rpm`): `sudo dnf install ./neutrino-*.x86_64.rpm`
+- **AppImage** — works on any modern distro: `chmod +x Neutrino_*_amd64.AppImage && ./Neutrino_*_amd64.AppImage`
+- **Debian / Ubuntu / Mint** (`.deb`): `sudo apt install ./Neutrino_*_amd64.deb`
+- **Fedora / RHEL / openSUSE** (`.rpm`): `sudo dnf install ./Neutrino-*.x86_64.rpm`
 
 The `.deb` installs the binary at `/usr/bin/neutrino` under package name
 `neutrino`.
@@ -95,14 +95,18 @@ The `.deb` installs the binary at `/usr/bin/neutrino` under package name
 Installing a newer release over an existing one upgrades it in place.
 
 - **Debian / Ubuntu / Mint**: download the new `.deb` and run
-  `sudo apt install ./neutrino_*_amd64.deb` (or `sudo dpkg -i neutrino_*_amd64.deb`)
+  `sudo apt install ./Neutrino_*_amd64.deb` (or `sudo dpkg -i Neutrino_*_amd64.deb`)
   — `apt`/`dpkg` upgrades the installed `neutrino` package and keeps your
   library, playlists, and settings.
-- **Fedora / RHEL / openSUSE**: `sudo dnf install ./neutrino-*.x86_64.rpm`.
+- **Fedora / RHEL / openSUSE**: `sudo dnf install ./Neutrino-*.x86_64.rpm`.
 - **Windows / macOS**: download and run the new installer/dmg; it replaces the
   previous version and preserves your library.
 
 ## 🗑️ Uninstalling
+
+> ⚠️ Neutrino's data folder holds your **playlists**, library index and
+> settings. Deleting it cannot be undone. Your music files are stored elsewhere
+> and are never removed.
 
 ### 🐧 Linux
 
@@ -187,8 +191,15 @@ and [`CHANGELOG.md`](CHANGELOG.md) for release history.
 
 Neutrino is free and open-source software, licensed under the
 **GNU General Public License v3.0 or later** (`GPL-3.0-or-later`). See
-[`LICENSE`](LICENSE).
+[`LICENSE`](LICENSE). © 2026 [Vanguard Arts SRL](https://vanguardarts.vip/).
 
 Portions of its design system and desktop-shell patterns derive from Vanguard
 Core (© Vanguard Arts SRL) and are re-licensed by the copyright owner for use
 in this project — see [`NOTICE.md`](NOTICE.md).
+
+## Vanguard Arts
+
+Neutrino is made by **Vanguard Arts SRL**.
+
+- **Website:** https://vanguardarts.vip/
+- **Contact and support:** https://vanguardarts.vip/contact
