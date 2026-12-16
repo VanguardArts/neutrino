@@ -8,7 +8,7 @@ interface HeaderProps {
   onSearch: (q: string) => void;
   onAddFolder: () => void;
   settings: SettingsMenuProps;
-  /** Rendered before the settings button (the update notifier). */
+  /** Rendered before the settings button (update notifier, panel toggles). */
   extra?: ReactNode;
 }
 

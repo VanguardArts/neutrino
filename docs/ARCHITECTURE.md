@@ -33,6 +33,8 @@ tauri.ts     ───────────┘               ├─ audio.rs 
     EQ and ReplayGain.
   - `useTheme`, `useGlobalShortcuts`, `useOpenedFiles`, and `useTauriEvent`
     cover OS and window integration.
+  - `usePanes` decides which halves of the right panel (Now playing, track
+    details) are shown, from the saved toggles and the window size.
 - **Components** (`components/`) are presentational. The only local state
   they keep is UI-only (selection, popover open, frame view).
 - **`lib/`** holds pure, unit-tested logic: queue ordering
@@ -51,6 +53,8 @@ tauri.ts     ───────────┘               ├─ audio.rs 
   canonicalize to an existing file. Audio files must have a supported
   extension, and so must the target of a symlink. The path **as given** is
   used afterwards, because it is the track's identity in the UI.
+- Tags are written to a temporary copy that is checked and then renamed over
+  the original (`safe_write.rs`), so a failed save or a playing track is safe.
 - Commands that touch the filesystem are `async` and run on the blocking
   pool. Player commands are synchronous and serialize on `Mutex<Player>`.
 - Events: `open-file` (`string[]`, from the single-instance plugin or a

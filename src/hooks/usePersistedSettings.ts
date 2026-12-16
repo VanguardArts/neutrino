@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { PlaybackMode, ReplayGainMode } from '../types';
 import { COLLECTION, LIBRARY_KEY, type Accent, type Theme } from '../lib/constants';
 import { clampEqGain, clampPreamp, restoreSettings, type SavedState } from '../lib/settings';
+import { DEFAULT_PANEL, type PanelSettings } from '../lib/panes';
 import { isTauri, setEq, setReplayGain, storeGet, storeSet } from '../tauri';
 import type { ErrorReporter } from './usePlayback';
 
@@ -28,6 +29,7 @@ export function usePersistedSettings(reportError: ErrorReporter, owned: Owned) {
   const [replayGainMode, setReplayGainMode] = useState<ReplayGainMode>('off');
   const [replayGainPreamp, setReplayGainPreamp] = useState(0);
   const [autoUpdateCheck, setAutoUpdateCheck] = useState(true);
+  const [panel, setPanel] = useState<PanelSettings>(DEFAULT_PANEL);
   // Becomes true once saved settings are applied, so the background update
   // check never runs before an opt-out has been read.
   const [loaded, setLoaded] = useState(false);
@@ -82,6 +84,7 @@ export function usePersistedSettings(reportError: ErrorReporter, owned: Owned) {
         setAccent(saved.accent);
         setSeekStepSecs(saved.seekStepSecs);
         setAutoUpdateCheck(saved.autoUpdateCheck);
+        setPanel(saved.panel);
         try {
           await restoreVolume(saved.volume);
         } catch (e) {
@@ -113,6 +116,7 @@ export function usePersistedSettings(reportError: ErrorReporter, owned: Owned) {
       replayGainMode,
       replayGainPreamp,
       autoUpdateCheck,
+      panel,
     };
     storeSet(COLLECTION, LIBRARY_KEY, JSON.stringify(body)).catch((e) =>
       reportError('Could not save settings', e),
@@ -129,6 +133,7 @@ export function usePersistedSettings(reportError: ErrorReporter, owned: Owned) {
     replayGainMode,
     replayGainPreamp,
     autoUpdateCheck,
+    panel,
     reportError,
   ]);
 
@@ -147,6 +152,8 @@ export function usePersistedSettings(reportError: ErrorReporter, owned: Owned) {
     applyReplayGain,
     autoUpdateCheck,
     setAutoUpdateCheck,
+    panel,
+    setPanel,
     loaded,
   };
 }

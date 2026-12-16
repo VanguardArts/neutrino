@@ -15,3 +15,27 @@ export function formatSeekStep(secs: number): string {
   if (secs < 1) return `${Math.round(secs * 1000)} ms`;
   return `${secs}s`;
 }
+
+/** File size, such as "8.2 MB". */
+export function formatBytes(n: number): string {
+  if (!Number.isFinite(n) || n <= 0) return '—';
+  const units = ['B', 'KB', 'MB', 'GB'];
+  let i = 0;
+  let v = n;
+  while (v >= 1024 && i < units.length - 1) {
+    v /= 1024;
+    i += 1;
+  }
+  return `${v.toFixed(v >= 100 || i === 0 ? 0 : 1)} ${units[i]}`;
+}
+
+/** Sample rate, such as "44.1 kHz". */
+export function formatRate(hz: number | null): string {
+  if (!hz) return '—';
+  const khz = hz / 1000;
+  return `${Number.isInteger(khz) ? khz : khz.toFixed(1)} kHz`;
+}
+
+export function formatBitrate(kbps: number | null): string {
+  return kbps ? `${kbps} kbps` : '—';
+}

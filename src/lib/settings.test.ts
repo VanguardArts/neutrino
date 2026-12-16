@@ -14,6 +14,7 @@ describe('restoreSettings', () => {
       replayGainMode: 'off',
       replayGainPreamp: 0,
       autoUpdateCheck: true,
+      panel: { nowPlaying: true, details: true, split: 0.6 },
     });
   });
 
