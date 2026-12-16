@@ -3,6 +3,7 @@ import { Button } from './ui/button';
 import { cn } from './lib/utils';
 import { trackMetadata, writeTrackMetadata } from './tauri';
 import { errorMessage } from './lib/errors';
+import { formatBitrate, formatBytes, formatRate } from './lib/format';
 import type { EditableTags, Track, TrackMetadata } from './types';
 import { PencilIcon, TagIcon, XIcon } from './icons';
 
@@ -25,28 +26,6 @@ const FIELDS: { key: keyof EditableTags; label: string; hint?: string }[] = [
   { key: 'composer', label: 'Composer' },
   { key: 'comment', label: 'Comment' },
 ];
-
-function formatBytes(n: number): string {
-  if (!Number.isFinite(n) || n <= 0) return '—';
-  const units = ['B', 'KB', 'MB', 'GB'];
-  let i = 0;
-  let v = n;
-  while (v >= 1024 && i < units.length - 1) {
-    v /= 1024;
-    i += 1;
-  }
-  return `${v.toFixed(v >= 100 || i === 0 ? 0 : 1)} ${units[i]}`;
-}
-
-function formatRate(hz: number | null): string {
-  if (!hz) return '—';
-  const khz = hz / 1000;
-  return `${Number.isInteger(khz) ? khz : khz.toFixed(1)} kHz`;
-}
-
-function formatBitrate(kbps: number | null): string {
-  return kbps ? `${kbps} kbps` : '—';
-}
 
 export function MetadataEditor({
   track,

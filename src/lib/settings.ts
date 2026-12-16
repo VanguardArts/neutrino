@@ -1,4 +1,5 @@
 import type { PlaybackMode, ReplayGainMode } from '../types';
+import { restorePanel, type PanelSettings } from './panes';
 import { ACCENTS, EQ_BAND_COUNT, type Accent, type Theme } from './constants';
 
 /** The persisted settings blob (`neutrino/library` in the native store). */
@@ -15,6 +16,7 @@ export interface SavedState {
   replayGainMode: ReplayGainMode;
   replayGainPreamp: number;
   autoUpdateCheck: boolean;
+  panel: PanelSettings;
 }
 
 /** Settings restored from storage, with every field validated. */
@@ -30,6 +32,7 @@ export interface RestoredSettings {
   replayGainMode: ReplayGainMode;
   replayGainPreamp: number;
   autoUpdateCheck: boolean;
+  panel: PanelSettings;
 }
 
 /**
@@ -56,6 +59,7 @@ export function restoreSettings(saved: Partial<SavedState>): RestoredSettings {
     replayGainMode: rgMode,
     replayGainPreamp: typeof saved.replayGainPreamp === 'number' ? saved.replayGainPreamp : 0,
     autoUpdateCheck: saved.autoUpdateCheck !== false,
+    panel: restorePanel(saved.panel),
   };
 }
 

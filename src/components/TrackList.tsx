@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useRef } from 'react';
 import type { MouseEvent as ReactMouseEvent } from 'react';
 import { Button } from '../ui/button';
 import { Empty } from '../ui/empty';
@@ -52,6 +52,9 @@ interface TrackListProps {
   onAddFolder: () => void;
   onStartDrag: StartTrackDrag;
   onOpenMenu: (request: TrackMenuRequest) => void;
+  /** Paths of the selected tracks. */
+  selected: Set<string>;
+  onSelect: (paths: Set<string>) => void;
 }
 
 /**
@@ -69,15 +72,16 @@ export function TrackList({
   onAddFolder,
   onStartDrag,
   onOpenMenu,
+  selected,
+  onSelect,
 }: TrackListProps) {
-  const [selected, setSelected] = useState<Set<string>>(new Set());
   const anchorRef = useRef(-1);
 
   const openMenu = (track: Track, listIndex: number, e: ReactMouseEvent<HTMLButtonElement>) => {
     e.preventDefault();
     // Right-clicking outside the selection selects that row, as file managers do.
     if (!selected.has(track.path)) {
-      setSelected(new Set([track.path]));
+      onSelect(new Set([track.path]));
       anchorRef.current = listIndex;
     }
     // Opened from the keyboard, the event may carry no position.
@@ -102,17 +106,15 @@ export function TrackList({
         const t = tracks[i];
         if (t) next.add(t.path);
       }
-      setSelected(next);
+      onSelect(next);
     } else if (e.ctrlKey || e.metaKey) {
-      setSelected((prev) => {
-        const next = new Set(prev);
-        if (next.has(track.path)) next.delete(track.path);
-        else next.add(track.path);
-        return next;
-      });
+      const next = new Set(selected);
+      if (next.has(track.path)) next.delete(track.path);
+      else next.add(track.path);
+      onSelect(next);
       anchorRef.current = listIndex;
     } else {
-      setSelected(new Set([track.path]));
+      onSelect(new Set([track.path]));
       anchorRef.current = listIndex;
     }
   };

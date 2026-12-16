@@ -14,6 +14,13 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   key) to play it, edit its tags, add it to a playlist, remove it from the
   open playlist, show it in the file manager, or copy its path. Right-click a
   playlist in the sidebar to rename or delete it.
+- **Track details.** The right panel now has two parts: Now playing, and below
+  it the selected track's artwork, tags, format, and path. Drag the divider to
+  resize them, or hide either one with its × or the buttons in the header. In
+  narrow windows, those buttons open the panel over the track list.
+
+### Changed
+- The visualizer no longer uses the CPU while Now playing is hidden.
 
 ### Fixed
 - **Saving tags can no longer damage a file.** Tags are written to a

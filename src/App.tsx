@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { getVersion } from '@tauri-apps/api/app';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import type { MediaControlAction, Track } from './types';
@@ -15,7 +15,9 @@ import { useGlobalShortcuts } from './hooks/useGlobalShortcuts';
 import { useOpenedFiles } from './hooks/useOpenedFiles';
 import { useTauriEvent } from './hooks/useTauriEvent';
 import { useTrackDrag } from './hooks/useTrackDrag';
+import { usePanes } from './hooks/usePanes';
 import { useUpdater } from './hooks/useUpdater';
+import { PaneButtons } from './components/PaneButtons';
 import { DragLabel } from './components/DragLabel';
 import { UpdateButton } from './components/UpdateButton';
 import { Header } from './components/Header';
@@ -23,7 +25,7 @@ import { Sidebar } from './components/Sidebar';
 import { PlaylistHeader, TrackList } from './components/TrackList';
 import { TrackMenu } from './components/TrackMenu';
 import type { TrackMenuRequest } from './components/TrackMenu';
-import { NowPlaying } from './components/NowPlaying';
+import { RightPanel } from './components/RightPanel';
 import { Transport } from './components/Transport';
 import { MetadataEditor } from './MetadataEditor';
 import { Equalizer } from './Equalizer';
@@ -75,6 +77,14 @@ export default function App() {
     : activeFolder
       ? library.visible.filter((t) => isUnderFolder(t.path, activeFolder))
       : library.visible;
+
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const selection = displayed.filter((t) => selected.has(t.path));
+
+  // The area beside the sidebar, whose height the right panel divides.
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const { setPanel } = settings;
+  const panes = usePanes(bodyRef, settings.panel, setPanel);
 
   // Resolved from the backend's `player.path` so it survives switching between
   // library and playlist views.
@@ -225,15 +235,18 @@ export default function App() {
           onAutoUpdateCheck: settings.setAutoUpdateCheck,
         }}
         extra={
-          <UpdateButton
-            {...updater}
-            currentVersion={appVersion}
-            onInstall={() => void updater.install()}
-          />
+          <>
+            <UpdateButton
+              {...updater}
+              currentVersion={appVersion}
+              onInstall={() => void updater.install()}
+            />
+            <PaneButtons visible={panes.visible} onToggle={panes.setPane} />
+          </>
         }
       />
 
-      <div className="flex min-h-0 flex-1">
+      <div ref={bodyRef} className="relative flex min-h-0 flex-1">
         <Sidebar
           folders={library.folders}
           activeFolder={activeFolder}
@@ -276,15 +289,23 @@ export default function App() {
                 onAddFolder={library.addFolder}
                 onStartDrag={startDrag}
                 onOpenMenu={setTrackMenu}
+                selected={selected}
+                onSelect={setSelected}
               />
             </div>
           </div>
         </main>
 
-        <NowPlaying
-          track={currentTrack}
-          artwork={playback.artwork}
-          isPlaying={isPlaying}
+        <RightPanel
+          visible={panes.visible}
+          overlay={!panes.wide}
+          height={panes.height}
+          split={settings.panel.split}
+          onSplit={(split) => setPanel((p) => ({ ...p, split }))}
+          onClosePane={(id) => panes.setPane(id, false)}
+          nowPlaying={{ track: currentTrack, artwork: playback.artwork, isPlaying }}
+          selection={selection}
+          onPlay={playTrack}
           onEditTags={setEditingTrack}
         />
       </div>
@@ -317,6 +338,7 @@ export default function App() {
             menuTracks.length === 1 ? playTrack(menuTracks[0]) : void playFrom(menuTracks, 0)
           }
           onEditTags={() => setEditingTrack(menuTracks[0])}
+          onShowInfo={() => panes.setPane('details', true)}
           onAddToPlaylist={(id) => void pl.addTracksTo(id, menuPaths)}
           onCreatePlaylist={(name) => pl.createWithTracks(name, menuPaths)}
           onRemoveFromPlaylist={activePlaylist ? () => void pl.removeTracks(menuPaths) : undefined}

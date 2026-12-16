@@ -5,6 +5,7 @@ import type { PlaylistInfo, Track } from '../types';
 import {
   CopyIcon,
   FolderIcon,
+  InfoIcon,
   ListMusicIcon,
   PencilIcon,
   PlayIcon,
@@ -31,6 +32,8 @@ interface TrackMenuProps extends TrackMenuRequest {
   onRemoveFromPlaylist?: () => void;
   onPlay: () => void;
   onEditTags: () => void;
+  /** Opens the details pane, even if it was closed. */
+  onShowInfo: () => void;
   onAddToPlaylist: (playlistId: string) => void;
   /** Resolves `true` when the playlist was created (the menu then closes). */
   onCreatePlaylist: (name: string) => Promise<boolean>;
@@ -57,6 +60,7 @@ export function TrackMenu(props: TrackMenuProps) {
       disabled: many,
       onSelect: props.onEditTags,
     },
+    { label: 'Track info', icon: <InfoIcon size={13} />, onSelect: props.onShowInfo },
     {
       label: 'Add to playlist',
       icon: <ListMusicIcon size={13} />,
