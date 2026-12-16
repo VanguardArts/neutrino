@@ -14,6 +14,7 @@ mod media;
 mod metadata;
 mod paths;
 mod playlist;
+mod safe_write;
 mod spectrum;
 mod store;
 

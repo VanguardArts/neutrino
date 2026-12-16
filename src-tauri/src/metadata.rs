@@ -5,17 +5,20 @@
 //! stream properties — all without a media library dependency.
 
 use std::collections::HashSet;
-use std::fs;
+use std::fs::{self, File};
+use std::io::BufReader;
 use std::path::{Path, PathBuf};
 
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine as _;
 use lofty::config::WriteOptions;
-use lofty::file::{AudioFile, TaggedFileExt};
+use lofty::file::{AudioFile, FileType, TaggedFileExt};
 use lofty::picture::PictureType;
+use lofty::probe::Probe;
 use lofty::tag::{Accessor, ItemKey, ItemValue, Tag, TagExt};
 
 use crate::paths::is_audio_path as is_audio;
+use crate::safe_write::edit_copy_and_swap;
 
 #[derive(Debug, Clone, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -303,11 +306,30 @@ fn parse_pair(s: &str) -> Option<(u32, Option<u32>)> {
     }
 }
 
-/// Applies tag edits in place and writes them back to the file. Empty string
-/// fields clear their tag; numeric fields that fail to parse are left as-is.
+/// Checks that a just-written file still reads as `file_type` audio.
+fn verify_written(path: &Path, file_type: FileType, had_audio: bool) -> Result<(), String> {
+    let file = File::open(path).map_err(|e| e.to_string())?;
+    let tagged = Probe::with_file_type(BufReader::new(file), file_type)
+        .read()
+        .map_err(|e| format!("the edited copy could not be read back: {e}"))?;
+    if had_audio && tagged.properties().duration().is_zero() {
+        return Err("the edited copy lost its audio".to_string());
+    }
+    Ok(())
+}
+
+/// Applies tag edits and writes them back to the file. Empty string fields
+/// clear their tag; numeric fields that fail to parse are left as-is.
+///
+/// The tags are written to a temporary copy that is checked and then swapped
+/// in, so a failure leaves the original untouched, and playback of the same
+/// file carries on undisturbed (see [`crate::safe_write`]).
 pub fn write_metadata(path: &str, edits: EditableTags) -> Result<(), String> {
     let p = Path::new(path);
     let mut tagged = lofty::read_from_path(p).map_err(|e| e.to_string())?;
+
+    let file_type = tagged.file_type();
+    let had_audio = !tagged.properties().duration().is_zero();
 
     // Ensure at least one writable tag exists; if the file has none, create the
     // format's primary tag type and write it on save.
@@ -393,8 +415,11 @@ pub fn write_metadata(path: &str, edits: EditableTags) -> Result<(), String> {
         }
     }
 
-    tag.save_to_path(p, WriteOptions::default())
-        .map_err(|e| e.to_string())
+    edit_copy_and_swap(p, |copy| {
+        tag.save_to_path(copy, WriteOptions::default())
+            .map_err(|e| e.to_string())?;
+        verify_written(copy, file_type, had_audio)
+    })
 }
 
 /// Extracts the embedded cover art as raw bytes plus a file extension.
@@ -650,6 +675,41 @@ mod tests {
         let m = read_metadata(p).unwrap();
         assert_eq!(m.editable.artist, "");
         assert_eq!(m.editable.track, "");
+    }
+
+    /// Saving tags to the track that is playing: the decoder must deliver
+    /// exactly the audio it would have without the save.
+    #[test]
+    fn saving_tags_does_not_disturb_a_running_decoder() {
+        let t = TempDir::new("meta-playing");
+        let f = t.path().join("tone.wav");
+        let mut wav = tiny_wav();
+        // Distinct, long audio, so the decoder cannot have read it all up front.
+        let samples: Vec<u8> = (0..400_000u32)
+            .flat_map(|i| ((i % 20_000) as i16).to_le_bytes())
+            .collect();
+        wav.truncate(44);
+        wav[4..8].copy_from_slice(&(36 + samples.len() as u32).to_le_bytes());
+        wav[40..44].copy_from_slice(&(samples.len() as u32).to_le_bytes());
+        wav.extend_from_slice(&samples);
+        std::fs::write(&f, wav).unwrap();
+        let p = f.to_str().unwrap();
+
+        let expected: Vec<i16> = crate::decoder::Decoder::new(p).unwrap().collect();
+        assert_eq!(expected.len(), 400_000);
+
+        let mut playing = crate::decoder::Decoder::new(p).unwrap();
+        let mut got: Vec<i16> = playing.by_ref().take(1000).collect();
+        let edits = EditableTags {
+            title: "Changed while playing".into(),
+            comment: "x".repeat(50_000),
+            ..Default::default()
+        };
+        write_metadata(p, edits).unwrap();
+        got.extend(playing);
+
+        assert!(got == expected, "playback changed after the save");
+        assert_eq!(read_track(&f).title, "Changed while playing");
     }
 
     #[test]
