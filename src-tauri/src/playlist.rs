@@ -156,6 +156,25 @@ pub fn add_tracks(
     })
 }
 
+/// Removes `paths` from the playlist's **stored** list. Like [`add_tracks`], it
+/// leaves entries whose files are temporarily missing alone.
+pub fn remove_tracks(
+    store: &StoreState,
+    id: &str,
+    paths: &[String],
+) -> Result<PlaylistInfo, AppError> {
+    let mut data = read_data(store, id)?.ok_or_else(not_found)?;
+    let gone: std::collections::HashSet<&String> = paths.iter().collect();
+    data.paths.retain(|p| !gone.contains(p));
+    let count = data.paths.len();
+    write_data(store, id, &data)?;
+    Ok(PlaylistInfo {
+        id: id.to_string(),
+        name: data.name,
+        track_count: count,
+    })
+}
+
 fn not_found() -> AppError {
     AppError::not_found("playlist not found")
 }
@@ -248,6 +267,26 @@ mod tests {
         assert_eq!(info.track_count, 2);
         let data = read_data(&s, &pl.id).unwrap().unwrap();
         assert_eq!(data.paths, vec![missing, present]);
+    }
+
+    #[test]
+    fn remove_tracks_keeps_order_and_missing_entries() {
+        let t = TempDir::new("pl-remove");
+        let s = store(&t);
+        let pl = create(&s, "Mix").unwrap();
+        let all: Vec<String> = ["/gone/1.mp3", "/gone/2.mp3", "/gone/3.mp3"]
+            .map(String::from)
+            .to_vec();
+        set_tracks(&s, &pl.id, all.clone()).unwrap();
+        // None of these files exist, so `get` would show an empty playlist.
+        let info = remove_tracks(&s, &pl.id, &[all[1].clone(), "/not/in/it.mp3".into()]).unwrap();
+        assert_eq!((info.track_count, info.name.as_str()), (2, "Mix"));
+        let data = read_data(&s, &pl.id).unwrap().unwrap();
+        assert_eq!(data.paths, vec![all[0].clone(), all[2].clone()]);
+        assert_eq!(
+            remove_tracks(&s, "x", &[]).unwrap_err().kind,
+            ErrorKind::NotFound
+        );
     }
 
     #[test]

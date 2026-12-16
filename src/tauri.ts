@@ -128,6 +128,16 @@ export async function addPlaylistTracks(id: string, paths: string[]): Promise<Pl
   return invoke<PlaylistInfo>('playlist_add_tracks', { id, paths });
 }
 
+/** Removes paths from the stored list; keeps entries whose files are missing. */
+export async function removePlaylistTracks(id: string, paths: string[]): Promise<PlaylistInfo> {
+  return invoke<PlaylistInfo>('playlist_remove_tracks', { id, paths });
+}
+
+/** Opens the system file manager with the given tracks selected. */
+export async function showInFileManager(paths: string[]): Promise<void> {
+  return invoke<void>('show_in_file_manager', { paths });
+}
+
 export async function setPlaylistTracks(id: string, paths: string[]): Promise<PlaylistInfo> {
   return invoke<PlaylistInfo>('playlist_set_tracks', { id, paths });
 }

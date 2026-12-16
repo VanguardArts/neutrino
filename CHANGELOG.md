@@ -10,8 +10,10 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **Drag tracks to playlists.** Drag a track, or the whole selection, from
   the track list onto a playlist in the sidebar. Dropping on "New playlist"
   creates one with those tracks. Duplicates are skipped.
-- **"Add to playlist" menu.** Right-click a track or selection (or press the
-  Menu key) to add it to a playlist or a new one.
+- **Right-click menus.** Right-click a track or selection (or press the Menu
+  key) to play it, edit its tags, add it to a playlist, remove it from the
+  open playlist, show it in the file manager, or copy its path. Right-click a
+  playlist in the sidebar to rename or delete it.
 
 ### Fixed
 - **Saving tags can no longer damage a file.** Tags are written to a

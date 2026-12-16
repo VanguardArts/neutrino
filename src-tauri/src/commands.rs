@@ -127,6 +127,24 @@ pub async fn write_track_metadata(path: String, edits: EditableTags) -> CmdResul
     .await
 }
 
+/// Opens the system file manager with the given tracks selected. Done here
+/// rather than through the opener plugin's webview API, so the webview can only
+/// ever point it at existing audio files.
+#[tauri::command]
+pub async fn show_in_file_manager(paths: Vec<String>) -> CmdResult<()> {
+    blocking(move || {
+        let files = paths
+            .iter()
+            .map(|p| resolve_audio_file(p))
+            .collect::<CmdResult<Vec<_>>>()?;
+        if files.is_empty() {
+            return Err(AppError::invalid("no files to show"));
+        }
+        tauri_plugin_opener::reveal_items_in_dir(files).map_err(|e| AppError::io(e.to_string()))
+    })
+    .await
+}
+
 #[tauri::command]
 pub fn take_opened_files(state: State<'_, PendingFiles>) -> CmdResult<Vec<String>> {
     let mut guard = state
@@ -328,6 +346,16 @@ pub fn playlist_add_tracks(
     paths: Vec<String>,
 ) -> CmdResult<PlaylistInfo> {
     crate::playlist::add_tracks(&store, &id, paths)
+}
+
+/// Removes from the stored list, for the same reason as `playlist_add_tracks`.
+#[tauri::command]
+pub fn playlist_remove_tracks(
+    store: State<'_, StoreState>,
+    id: String,
+    paths: Vec<String>,
+) -> CmdResult<PlaylistInfo> {
+    crate::playlist::remove_tracks(&store, &id, &paths)
 }
 
 #[cfg(test)]
