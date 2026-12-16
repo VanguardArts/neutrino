@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { open } from '@tauri-apps/plugin-dialog';
 import type { Playlist, PlaylistInfo } from '../types';
 import { AUDIO_EXTENSIONS } from '../lib/constants';
-import { addedMessage } from '../lib/drag';
+import { addedMessage, countTracks } from '../lib/drag';
 import {
   addPlaylistTracks,
   createPlaylist,
@@ -10,6 +10,8 @@ import {
   getPlaylist,
   isTauri,
   listPlaylists,
+  removePlaylistTracks,
+  renamePlaylist,
   scanFolder,
 } from '../tauri';
 import type { ErrorReporter } from './usePlayback';
@@ -47,6 +49,17 @@ export function usePlaylists(reportError: ErrorReporter, notify: (message: strin
     },
     [reportError],
   );
+
+  /** Re-reads the open playlist's tracks, after a tag edit. */
+  const reloadOpenPlaylist = useCallback(async () => {
+    if (!activePlaylistId) return;
+    try {
+      const updated = await getPlaylist(activePlaylistId);
+      setActivePlaylist((open) => (open?.id === updated.id ? updated : open));
+    } catch (e) {
+      reportError('Could not reload the playlist', e);
+    }
+  }, [activePlaylistId, reportError]);
 
   const closePlaylist = useCallback(() => {
     setActivePlaylistId(null);
@@ -107,6 +120,33 @@ export function usePlaylists(reportError: ErrorReporter, notify: (message: strin
     await refreshPlaylists();
   };
 
+  /** Removes tracks from the open playlist. The files stay where they are. */
+  const removeTracks = async (paths: string[]) => {
+    if (!activePlaylist) return;
+    const { id, name } = activePlaylist;
+    try {
+      await removePlaylistTracks(id, paths);
+      const gone = new Set(paths);
+      setActivePlaylist((open) =>
+        open?.id === id ? { ...open, tracks: open.tracks.filter((t) => !gone.has(t.path)) } : open,
+      );
+      notify(`Removed ${countTracks(paths.length)} from ${name}`);
+    } catch (e) {
+      reportError('Could not remove from the playlist', e);
+    }
+    await refreshPlaylists();
+  };
+
+  const rename = async (id: string, name: string) => {
+    try {
+      await renamePlaylist(id, name);
+      setActivePlaylist((open) => (open?.id === id ? { ...open, name } : open));
+    } catch (e) {
+      reportError('Could not rename the playlist', e);
+    }
+    await refreshPlaylists();
+  };
+
   /**
    * Creates a playlist containing `paths` without leaving the current view.
    * Resolves `true` once the playlist exists, even if adding to it failed
@@ -162,9 +202,12 @@ export function usePlaylists(reportError: ErrorReporter, notify: (message: strin
     activePlaylist,
     openPlaylist,
     closePlaylist,
+    reloadOpenPlaylist,
     create,
     createWithTracks,
     addTracksTo,
+    removeTracks,
+    rename,
     remove,
     addFiles,
     addFolder,

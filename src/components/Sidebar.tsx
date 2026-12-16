@@ -1,11 +1,12 @@
-import { useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import { useActiveDrag } from '../hooks/useTrackDrag';
 import { countTracks, encodeDropTarget } from '../lib/drag';
 import { Button } from '../ui/button';
 import { cn } from '../lib/utils';
 import { folderLabel } from '../lib/tracks';
 import type { PlaylistInfo } from '../types';
-import { FolderIcon, ListMusicIcon, PlusIcon, XIcon } from '../icons';
+import { FolderIcon, ListMusicIcon, PencilIcon, PlusIcon, XIcon } from '../icons';
+import { MenuList, MenuSurface } from './ContextMenu';
 
 interface SidebarProps {
   folders: string[];
@@ -20,6 +21,7 @@ interface SidebarProps {
   onRemoveFolder: (folder: string) => void;
   onOpenPlaylist: (id: string) => void;
   onDeletePlaylist: (id: string) => void;
+  onRenamePlaylist: (id: string, name: string) => void;
   /** Resolves `true` when the playlist was created (the input then closes). */
   onCreatePlaylist: (name: string) => Promise<boolean>;
   /** Tracks dropped on "new playlist": opens the name box to collect a name. */
@@ -42,6 +44,7 @@ export function Sidebar(props: SidebarProps) {
     onRemoveFolder,
     onOpenPlaylist,
     onDeletePlaylist,
+    onRenamePlaylist,
     onCreatePlaylist,
     droppedTrackCount,
     onCancelCreate,
@@ -51,6 +54,19 @@ export function Sidebar(props: SidebarProps) {
   const [creating, setCreating] = useState(false);
   const [name, setName] = useState('');
   const naming = creating || droppedTrackCount > 0;
+
+  const [renamingId, setRenamingId] = useState<string | null>(null);
+  const [menu, setMenu] = useState<{
+    x: number;
+    y: number;
+    playlist: PlaylistInfo;
+    row: HTMLElement;
+  } | null>(null);
+  const menuRow = menu?.row;
+  const closeMenu = useCallback(() => {
+    setMenu(null);
+    menuRow?.focus({ preventScroll: true });
+  }, [menuRow]);
 
   const submit = async () => {
     const trimmed = name.trim();
@@ -160,6 +176,20 @@ export function Sidebar(props: SidebarProps) {
               key={pl.id}
               data-drop-target={encodeDropTarget({ kind: 'playlist', id: pl.id })}
               onClick={() => onOpenPlaylist(pl.id)}
+              onContextMenu={(e) => {
+                if (renamingId === pl.id) return; // the text field's own menu
+                e.preventDefault();
+                const row = e.currentTarget.querySelector('button') ?? e.currentTarget;
+                const box = row.getBoundingClientRect();
+                // Opened from the keyboard, the event may carry no position.
+                const atPointer = e.clientX !== 0 || e.clientY !== 0;
+                setMenu({
+                  x: atPointer ? e.clientX : box.left,
+                  y: atPointer ? e.clientY : box.bottom,
+                  playlist: pl,
+                  row,
+                });
+              }}
               className={cn(
                 'group flex cursor-pointer items-center gap-2 rounded-md px-2 py-1 text-xs text-muted-foreground hover:bg-secondary',
                 activePlaylistId === pl.id && 'bg-secondary text-foreground',
@@ -167,28 +197,40 @@ export function Sidebar(props: SidebarProps) {
                   'track-selected text-foreground ring-1 ring-primary',
               )}
             >
-              <button
-                type="button"
-                className="flex min-w-0 flex-1 items-center gap-2 text-left"
-                aria-current={activePlaylistId === pl.id ? 'true' : undefined}
-              >
-                <ListMusicIcon size={13} className="shrink-0" />
-                <span className="truncate">{pl.name}</span>
-                <span className="ml-auto shrink-0 text-[0.6rem] tabular text-muted-foreground">
-                  {pl.trackCount}
-                </span>
-              </button>
-              <button
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onDeletePlaylist(pl.id);
-                }}
-                className="shrink-0 opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100"
-                aria-label={`Delete ${pl.name}`}
-                title="Delete playlist"
-              >
-                <XIcon size={13} />
-              </button>
+              {renamingId === pl.id ? (
+                <RenameField
+                  name={pl.name}
+                  onDone={(next) => {
+                    setRenamingId(null);
+                    if (next) onRenamePlaylist(pl.id, next);
+                  }}
+                />
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    className="flex min-w-0 flex-1 items-center gap-2 text-left"
+                    aria-current={activePlaylistId === pl.id ? 'true' : undefined}
+                  >
+                    <ListMusicIcon size={13} className="shrink-0" />
+                    <span className="truncate">{pl.name}</span>
+                    <span className="ml-auto shrink-0 text-[0.6rem] tabular text-muted-foreground">
+                      {pl.trackCount}
+                    </span>
+                  </button>
+                  <button
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onDeletePlaylist(pl.id);
+                    }}
+                    className="shrink-0 opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100"
+                    aria-label={`Delete ${pl.name}`}
+                    title="Delete playlist"
+                  >
+                    <XIcon size={13} />
+                  </button>
+                </>
+              )}
             </div>
           ))}
           {drag ? (
@@ -214,6 +256,65 @@ export function Sidebar(props: SidebarProps) {
       <div className="border-t px-4 py-3">
         <div className="caption">{countLabel}</div>
       </div>
+      {menu && (
+        <MenuSurface x={menu.x} y={menu.y} onClose={closeMenu}>
+          {(anchor) => (
+            <MenuList
+              label={`Actions for ${menu.playlist.name}`}
+              anchor={anchor}
+              onClose={closeMenu}
+              items={[
+                {
+                  label: 'Rename…',
+                  icon: <PencilIcon size={13} />,
+                  onSelect: () => setRenamingId(menu.playlist.id),
+                },
+                {
+                  label: 'Delete playlist',
+                  icon: <XIcon size={13} />,
+                  onSelect: () => onDeletePlaylist(menu.playlist.id),
+                },
+              ]}
+            />
+          )}
+        </MenuSurface>
+      )}
     </aside>
+  );
+}
+
+/** Edits a playlist's name in place. Enter or leaving the field saves, Escape cancels. */
+function RenameField({
+  name,
+  onDone,
+}: {
+  name: string;
+  /** The new name, or `null` when it is unchanged, empty, or cancelled. */
+  onDone: (name: string | null) => void;
+}) {
+  const [value, setValue] = useState(name);
+  // Removing the field also blurs it; only the first outcome counts.
+  const doneRef = useRef(false);
+  const finish = (save: boolean) => {
+    if (doneRef.current) return;
+    doneRef.current = true;
+    const next = value.trim();
+    onDone(save && next && next !== name ? next : null);
+  };
+  return (
+    <input
+      autoFocus
+      value={value}
+      onFocus={(e) => e.currentTarget.select()}
+      onChange={(e) => setValue(e.target.value)}
+      onClick={(e) => e.stopPropagation()}
+      onBlur={() => finish(true)}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter') finish(true);
+        if (e.key === 'Escape') finish(false);
+      }}
+      aria-label={`Rename ${name}`}
+      className="h-6 w-full rounded-md border border-input bg-card px-1.5 text-xs text-foreground outline-none focus:border-ring"
+    />
   );
 }

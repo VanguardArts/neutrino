@@ -2,7 +2,8 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { getVersion } from '@tauri-apps/api/app';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import type { MediaControlAction, Track } from './types';
-import { isTauri } from './tauri';
+import { isTauri, showInFileManager } from './tauri';
+import { copyText } from './lib/clipboard';
 import { isUnderFolder } from './lib/tracks';
 import { cycleMode, modeFromRepeat } from './lib/queue';
 import { usePlayback } from './hooks/usePlayback';
@@ -20,6 +21,8 @@ import { UpdateButton } from './components/UpdateButton';
 import { Header } from './components/Header';
 import { Sidebar } from './components/Sidebar';
 import { PlaylistHeader, TrackList } from './components/TrackList';
+import { TrackMenu } from './components/TrackMenu';
+import type { TrackMenuRequest } from './components/TrackMenu';
 import { NowPlaying } from './components/NowPlaying';
 import { Transport } from './components/Transport';
 import { MetadataEditor } from './MetadataEditor';
@@ -174,7 +177,16 @@ export default function App() {
     return created;
   };
 
-  const { closePlaylist, openPlaylist } = pl;
+  const [trackMenu, setTrackMenu] = useState<TrackMenuRequest | null>(null);
+  const menuRow = trackMenu?.row;
+  const closeTrackMenu = useCallback(() => {
+    setTrackMenu(null);
+    menuRow?.focus({ preventScroll: true });
+  }, [menuRow]);
+  const menuTracks = trackMenu?.tracks ?? [];
+  const menuPaths = menuTracks.map((t) => t.path);
+
+  const { closePlaylist, openPlaylist, reloadOpenPlaylist } = pl;
   const showLibrary = () => {
     closePlaylist();
     library.setActiveFolder(null);
@@ -186,8 +198,10 @@ export default function App() {
 
   const { refreshTrack } = library;
   const handleTagsSaved = useCallback(() => {
-    if (editingTrack) void refreshTrack(editingTrack.path);
-  }, [editingTrack, refreshTrack]);
+    if (!editingTrack) return;
+    void refreshTrack(editingTrack.path);
+    void reloadOpenPlaylist();
+  }, [editingTrack, refreshTrack, reloadOpenPlaylist]);
 
   return (
     <div className="flex h-screen flex-col bg-background text-foreground">
@@ -236,6 +250,7 @@ export default function App() {
           onRemoveFolder={library.removeFolder}
           onOpenPlaylist={(id) => void openPlaylist(id)}
           onDeletePlaylist={(id) => void pl.remove(id)}
+          onRenamePlaylist={(id, name) => void pl.rename(id, name)}
           onCreatePlaylist={createPlaylist}
           droppedTrackCount={droppedPaths.length}
           onCancelCreate={() => setDroppedPaths([])}
@@ -260,9 +275,7 @@ export default function App() {
                 onPlay={playTrack}
                 onAddFolder={library.addFolder}
                 onStartDrag={startDrag}
-                playlists={pl.playlists.filter((p) => p.id !== pl.activePlaylistId)}
-                onAddToPlaylist={(id, paths) => void pl.addTracksTo(id, paths)}
-                onCreatePlaylistWith={pl.createWithTracks}
+                onOpenMenu={setTrackMenu}
               />
             </div>
           </div>
@@ -293,6 +306,33 @@ export default function App() {
       />
 
       <DragLabel />
+
+      {trackMenu && (
+        <TrackMenu
+          {...trackMenu}
+          playlists={pl.playlists.filter((p) => p.id !== pl.activePlaylistId)}
+          // One track plays within the list it is in, like a double-click;
+          // several become the queue themselves.
+          onPlay={() =>
+            menuTracks.length === 1 ? playTrack(menuTracks[0]) : void playFrom(menuTracks, 0)
+          }
+          onEditTags={() => setEditingTrack(menuTracks[0])}
+          onAddToPlaylist={(id) => void pl.addTracksTo(id, menuPaths)}
+          onCreatePlaylist={(name) => pl.createWithTracks(name, menuPaths)}
+          onRemoveFromPlaylist={activePlaylist ? () => void pl.removeTracks(menuPaths) : undefined}
+          onShowInFileManager={() =>
+            void showInFileManager(menuPaths).catch((e) =>
+              reportError('Could not open the file manager', e),
+            )
+          }
+          onCopyPath={() =>
+            void copyText(menuPaths.join('\n'))
+              .then(() => notify(menuPaths.length === 1 ? 'Path copied' : 'Paths copied'))
+              .catch((e) => reportError('Could not copy', e))
+          }
+          onClose={closeTrackMenu}
+        />
+      )}
 
       {editingTrack && (
         <MetadataEditor
