@@ -13,6 +13,12 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **"Add to playlist" menu.** Right-click a track or selection (or press the
   Menu key) to add it to a playlist or a new one.
 
+### Fixed
+- **Saving tags can no longer damage a file.** Tags are written to a
+  temporary copy, which is checked and then swapped in. A crash or a full
+  disk leaves the original as it was, and editing the track that is playing
+  does not disturb playback.
+
 ## [0.4.1] — 2026-12-13
 
 ### Changed

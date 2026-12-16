@@ -31,7 +31,7 @@ branch are listed at the end.
 | R4 | **Playback state machine in Rust**: move queue, mode, and next/prev planning into the backend and push state changes as events instead of 500 ms polling | Fixes the races (M8). OS media keys work with the window hidden. Removes the ref-mirroring pattern. | XL | High. Touches gapless, media keys, and UI. Needs a design review. *Design decision required.* |
 | R5 | **Virtualized track list** (`@tanstack/react-virtual` or a small custom one) | Large libraries (10k+) render in constant time. | M | Low–Medium. Keyboard selection and scroll-into-view need care. |
 | R6 | **EQ headroom / pre-amp and EQ-aware visualizer tap** (M10), plus a lock-free gains hand-off (M11) | Clipping at +12 dB; real-time safety. | M | Medium. Changes the sound, so it needs a user-facing setting. *Design decision required.* |
-| R7 | **Atomic tag writes**: write to a temp copy, fsync, rename; refuse or defer while the file is playing (M9) | Data safety. | M | Medium. Cross-device temp dirs, Windows rename semantics. |
+| R7 **[done]** | **Atomic tag writes**: write to a temp copy, fsync, rename; refuse or defer while the file is playing (M9) | Data safety. | M | Medium. Cross-device temp dirs, Windows rename semantics. |
 | R8 | **Audio-thread error channel**: surface "file disappeared / decode failed mid-stream" as an event and toast | No silent track truncation. | M | Low–Medium |
 | R9 | **Global store for playback/UI state** (`useSyncExternalStore` or Zustand) | Removes about 20 mirror refs and stale-closure bugs. | M | Medium |
 | R10 | **i18n** (`i18next`, or a small typed message catalogue) with all UI strings extracted | Accessibility and adoption. | M | Low |
