@@ -24,7 +24,11 @@ export interface PlayQueue {
   readonly manual: Track | null;
   /** Tracks queued by hand. */
   readonly upNext: readonly Track[];
+  /** Where playback was before, latest last, for Previous. */
+  readonly past: readonly { pos: number; manual: Track | null }[];
 }
+
+const MAX_PAST = 200;
 
 export const EMPTY_QUEUE: PlayQueue = {
   mode: 'normal',
@@ -33,7 +37,15 @@ export const EMPTY_QUEUE: PlayQueue = {
   pos: -1,
   manual: null,
   upNext: [],
+  past: [],
 };
+
+/** Moves to another place, remembering this one. */
+function moveTo(q: PlayQueue, change: Partial<PlayQueue>): PlayQueue {
+  if (!currentTrack(q)) return { ...q, ...change };
+  const past = [...q.past, { pos: q.pos, manual: q.manual }].slice(-MAX_PAST);
+  return { ...q, ...change, past };
+}
 
 function shuffled(indices: number[], rng: Rng): number[] {
   const a = [...indices];
@@ -55,11 +67,17 @@ function withLookahead(q: PlayQueue, rng: Rng): PlayQueue {
   if (round[0] === q.order[q.pos]) [round[0], round[n - 1]] = [round[n - 1], round[0]];
   // Older rounds are only needed for Previous; keep one.
   const drop = Math.max(0, q.order.length - n);
-  return { ...q, order: [...q.order.slice(drop), ...round], pos: q.pos - drop };
+  return {
+    ...q,
+    order: [...q.order.slice(drop), ...round],
+    pos: q.pos - drop,
+    past: q.past.map((p) => ({ ...p, pos: p.pos - drop })).filter((p) => p.pos >= 0),
+  };
 }
 
 /** Rebuilds the play order for `mode`, staying on list index `at` (-1: none). */
-function reorder(q: PlayQueue, mode: PlaybackMode, at: number, rng: Rng): PlayQueue {
+function reorder(before: PlayQueue, mode: PlaybackMode, at: number, rng: Rng): PlayQueue {
+  const q = { ...before, past: [] };
   const all = range(q.list.length);
   if (mode !== 'shuffle') return { ...q, mode, order: all, pos: at };
   const order =
@@ -104,16 +122,27 @@ export function setQueueMode(q: PlayQueue, mode: PlaybackMode, rng: Rng = Math.r
  */
 export function advance(q: PlayQueue, auto: boolean, rng: Rng = Math.random): PlayQueue | null {
   if (auto && q.mode === 'repeat-one' && currentTrack(q)) return q;
-  if (q.upNext.length > 0) return { ...q, manual: q.upNext[0], upNext: q.upNext.slice(1) };
+  if (q.upNext.length > 0) return moveTo(q, { manual: q.upNext[0], upNext: q.upNext.slice(1) });
   if (q.pos + 1 < q.order.length) {
-    return withLookahead({ ...q, manual: null, pos: q.pos + 1 }, rng);
+    return withLookahead(moveTo(q, { manual: null, pos: q.pos + 1 }), rng);
   }
-  if (q.mode === 'repeat' && q.order.length > 0) return { ...q, manual: null, pos: 0 };
+  if (q.mode === 'repeat' && q.order.length > 0) return moveTo(q, { manual: null, pos: 0 });
   return null;
 }
 
-/** Back to the track heard before this one, or `null` with nothing to play. */
+/** Moves on from a track that cannot be read; Previous will not return to it. */
+export function skipUnreadable(q: PlayQueue, rng: Rng = Math.random): PlayQueue | null {
+  const next = advance(q, false, rng);
+  return next && { ...next, past: next.past.slice(0, -1) };
+}
+
+/**
+ * Back to the track heard before this one, also if it was queued by hand. With
+ * none, to the one before it in the list. `null` with nothing to play.
+ */
 export function retreat(q: PlayQueue): PlayQueue | null {
+  const last = q.past[q.past.length - 1];
+  if (last) return { ...q, ...last, past: q.past.slice(0, -1) };
   if (q.order.length === 0) return null;
   if (q.manual && q.pos >= 0) return { ...q, manual: null };
   if (q.pos > 0) return { ...q, manual: null, pos: q.pos - 1 };
@@ -130,9 +159,9 @@ export function settle(q: PlayQueue, track: Track, rng: Rng = Math.random): Play
   const next = advance(q, true, rng);
   if (next && currentTrack(next)?.path === track.path) return next;
   if (q.list[q.order[q.pos + 1]]?.path === track.path) {
-    return withLookahead({ ...q, manual: null, pos: q.pos + 1 }, rng);
+    return withLookahead(moveTo(q, { manual: null, pos: q.pos + 1 }), rng);
   }
-  return { ...q, manual: track };
+  return moveTo(q, { manual: track });
 }
 
 /** Queues tracks right after the current one, ahead of others queued by hand. */
@@ -155,12 +184,12 @@ export function clearQueued(q: PlayQueue): PlayQueue {
 
 /** Plays the `i`-th hand-queued track now. */
 export function jumpToQueued(q: PlayQueue, i: number): PlayQueue {
-  return { ...removeQueued(q, i), manual: q.upNext[i] };
+  return moveTo(removeQueued(q, i), { manual: q.upNext[i] });
 }
 
 /** Skips ahead to the `i`-th upcoming track of the list (see `upcoming`). */
 export function jumpToUpcoming(q: PlayQueue, i: number, rng: Rng = Math.random): PlayQueue {
-  return withLookahead({ ...q, manual: null, pos: q.pos + 1 + i }, rng);
+  return withLookahead(moveTo(q, { manual: null, pos: q.pos + 1 + i }), rng);
 }
 
 /** The next tracks of the list, after any queued by hand, and how many there are. */
@@ -221,7 +250,7 @@ export function restoreQueue(
   const upNext = (Array.isArray(saved.upNext) ? saved.upNext : [])
     .map((p) => tracks.get(p))
     .filter((t) => t !== undefined);
-  const q = withLookahead({ mode, list, order, pos, manual, upNext }, rng);
+  const q = withLookahead({ mode, list, order, pos, manual, upNext, past: [] }, rng);
   return wanted !== undefined && currentTrack(q)?.path === wanted ? q : null;
 }
 

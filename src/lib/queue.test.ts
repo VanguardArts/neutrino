@@ -16,6 +16,7 @@ import {
   saveQueue,
   setQueueMode,
   settle,
+  skipUnreadable,
   startList,
   upcoming,
   type PlayQueue,
@@ -118,6 +119,24 @@ describe('tracks queued by hand', () => {
     expect(now(q)).toBe('x');
     expect(now(retreat(q))).toBe('b');
   });
+  it('Previous retraces hand-queued tracks and jumps', () => {
+    let q = advance(addToQueue(start('abcdef', 0), tracks('xy')), true)!; // x
+    q = advance(advance(q, true)!, true)!; // y, b
+    q = jumpToUpcoming(q, 2); // e
+    let heard = now(q)!;
+    for (let i = 0; i < 4; i++) {
+      q = retreat(q)!;
+      heard += now(q);
+    }
+    expect(heard).toBe('ebyxa');
+    // Going on from there continues with the list.
+    expect(now(advance(q, false))).toBe('b');
+  });
+  it('Previous does not return to a track that could not be read', () => {
+    const q = skipUnreadable(advance(start('abc', 0), false)!)!;
+    expect(now(q)).toBe('c');
+    expect(now(retreat(q))).toBe('a');
+  });
   it('survive starting another list', () => {
     const q = startList(addToQueue(start('abc', 0), tracks('x')), tracks('de'), 0);
     expect(listen(q, 3)).toBe('xe.');
@@ -152,7 +171,7 @@ describe('saving and restoring', () => {
 
   it('round-trips', () => {
     const q = addToQueue(advance(start('abcd', 1, 'shuffle'), true)!, tracks('x'));
-    expect(restoreQueue(saveQueue(q), map('abcdx'), 'shuffle')).toEqual(q);
+    expect(restoreQueue(saveQueue(q), map('abcdx'), 'shuffle')).toEqual({ ...q, past: [] });
   });
   it('leaves out files that are gone', () => {
     const q = restoreQueue(saveQueue(start('abcd', 2)), map('acd'), 'normal')!;

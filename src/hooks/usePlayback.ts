@@ -13,6 +13,7 @@ import {
   retreat,
   setQueueMode,
   settle,
+  skipUnreadable,
   startList,
   type PlayQueue,
 } from '../lib/queue';
@@ -200,7 +201,7 @@ export function usePlayback(reportError: ErrorReporter) {
       for (let skips = 0; q && skips < MAX_SKIPS; skips++) {
         if ((await load(q, options)) !== 'failed') return;
         // Not `auto`: repeat-one would try the same file again.
-        q = advance(q, false);
+        q = skipUnreadable(q);
       }
       await halt();
     },
