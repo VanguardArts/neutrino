@@ -4,13 +4,15 @@
 //! id under the `playlists` collection. Track paths are resolved to full
 //! [`Track`] metadata on read so the frontend never has to do N round-trips.
 
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
 use crate::error::AppError;
-use crate::metadata::{read_track, Track};
+use crate::library::LibraryIndex;
+use crate::metadata::Track;
 use crate::store::StoreState;
 
 const COLLECTION: &str = "playlists";
@@ -200,21 +202,15 @@ fn not_found() -> AppError {
     AppError::not_found("playlist not found")
 }
 
-/// Resolves a playlist's paths to full track metadata (missing files skipped).
-pub fn get(store: &StoreState, id: &str) -> Result<Playlist, AppError> {
+/// Resolves a playlist's paths to full track metadata. Files that no longer
+/// exist are skipped, so stale entries don't pollute the view.
+pub fn get(store: &StoreState, index: &LibraryIndex, id: &str) -> Result<Playlist, AppError> {
     let data = read_data(store, id)?.ok_or_else(not_found)?;
-    let mut tracks = Vec::with_capacity(data.paths.len());
-    for path in &data.paths {
-        // Skip files that no longer exist so stale entries don't pollute the view.
-        if !std::path::Path::new(path).exists() {
-            continue;
-        }
-        tracks.push(read_track(std::path::Path::new(path)));
-    }
+    let paths: Vec<PathBuf> = data.paths.iter().map(PathBuf::from).collect();
     Ok(Playlist {
         id: id.to_string(),
         name: data.name,
-        tracks,
+        tracks: index.read(&paths),
     })
 }
 
@@ -226,6 +222,10 @@ mod tests {
 
     fn store(t: &TempDir) -> StoreState {
         StoreState::new(t.path().join("data"))
+    }
+
+    fn index(t: &TempDir) -> LibraryIndex {
+        LibraryIndex::new(t.path().join("data"))
     }
 
     #[test]
@@ -278,7 +278,7 @@ mod tests {
         assert_eq!(info.track_count, 2);
 
         // The view hides the missing file …
-        let view = get(&s, &pl.id).unwrap();
+        let view = get(&s, &index(&t), &pl.id).unwrap();
         assert_eq!(view.tracks.len(), 1);
         assert_eq!(view.tracks[0].path, present);
         assert_eq!(view.tracks[0].title, "here"); // falls back to the file stem
@@ -337,7 +337,10 @@ mod tests {
     fn unknown_playlist_is_not_found() {
         let t = TempDir::new("pl-nf");
         let s = store(&t);
-        assert_eq!(get(&s, "x").unwrap_err().kind, ErrorKind::NotFound);
+        assert_eq!(
+            get(&s, &index(&t), "x").unwrap_err().kind,
+            ErrorKind::NotFound
+        );
         assert_eq!(
             move_tracks(&s, "x", &[], None).unwrap_err().kind,
             ErrorKind::NotFound

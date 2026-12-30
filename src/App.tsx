@@ -4,10 +4,10 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
 import type { MediaControlAction, Track } from './types';
 import { isTauri, showInFileManager } from './tauri';
 import { copyText } from './lib/clipboard';
-import { filterTracks, isUnderFolder, sortTracks } from './lib/tracks';
+import { isUnderFolder, sortTracks } from './lib/tracks';
 import { countTracks } from './lib/drag';
-import { currentTrack as queuedTrack } from './lib/queue';
-import { cycleMode, modeFromRepeat } from './lib/queue';
+import { currentTrack as queuedTrack, cycleMode, modeFromRepeat } from './lib/queue';
+import type { BrowseMode } from './lib/albums';
 import { usePlayback } from './hooks/usePlayback';
 import { useLibrary } from './hooks/useLibrary';
 import { usePlaylists } from './hooks/usePlaylists';
@@ -18,6 +18,7 @@ import { useOpenedFiles } from './hooks/useOpenedFiles';
 import { useTauriEvent } from './hooks/useTauriEvent';
 import { useTrackDrag } from './hooks/useTrackDrag';
 import { useSession } from './hooks/useSession';
+import { useBrowse } from './hooks/useBrowse';
 import { usePanes } from './hooks/usePanes';
 import { useUpdater } from './hooks/useUpdater';
 import { PaneButtons } from './components/PaneButtons';
@@ -26,6 +27,8 @@ import { UpdateButton } from './components/UpdateButton';
 import { Header } from './components/Header';
 import { Sidebar } from './components/Sidebar';
 import { PlaylistHeader, TrackList } from './components/TrackList';
+import { BrowseBar, GroupHeader } from './components/BrowseBar';
+import { GroupGrid } from './components/GroupGrid';
 import { TrackMenu } from './components/TrackMenu';
 import type { TrackMenuRequest } from './components/TrackMenu';
 import { RightPanel, type DetailsTab } from './components/RightPanel';
@@ -72,21 +75,23 @@ export default function App() {
   const tracks = useMemo(() => sortTracks(library.tracks, sort), [library.tracks, sort]);
   // Typing stays responsive in a large library; the list catches up after.
   const query = useDeferredValue(library.search);
-  const visible = useMemo(() => filterTracks(tracks, query), [tracks, query]);
+  const inFolder = useMemo(
+    () => (activeFolder ? tracks.filter((t) => isUnderFolder(t.path, activeFolder)) : tracks),
+    [tracks, activeFolder],
+  );
+  const browse = useBrowse(inFolder, query, settings.browse);
+  const gridScroll = useRef(0);
   const byPath = useMemo(() => new Map(tracks.map((t) => [t.path, t])), [tracks]);
   const { activePlaylist } = pl;
   const { player, playFrom } = playback;
 
-  // The list playback starts from: the open playlist, or the whole library.
-  const sourceList = activePlaylist ? activePlaylist.tracks : tracks;
+  // The list playback starts from: the open playlist, album, or artist, or the
+  // whole library.
+  const sourceList = activePlaylist?.tracks ?? browse.openGroup?.tracks ?? tracks;
 
-  // The list shown in the main pane: the active playlist, or the library
-  // filtered by search and (optionally) the selected folder.
-  const displayed = activePlaylist
-    ? activePlaylist.tracks
-    : activeFolder
-      ? visible.filter((t) => isUnderFolder(t.path, activeFolder))
-      : visible;
+  // The list shown in the main pane: the open playlist, or the library filtered
+  // by folder, search, and album or artist.
+  const displayed = activePlaylist?.tracks ?? browse.tracks;
 
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const selection = displayed.filter((t) => selected.has(t.path));
@@ -216,13 +221,23 @@ export default function App() {
   };
 
   const { closePlaylist, openPlaylist, reloadOpenPlaylist } = pl;
-  const showLibrary = () => {
-    closePlaylist();
-    library.setActiveFolder(null);
-  };
-  const showFolder = (folder: string) => {
+  const { setOpenKey } = browse;
+  /** Shows the library, or one of its folders, from the top. */
+  const showFolder = (folder: string | null) => {
     closePlaylist();
     library.setActiveFolder(folder);
+    setOpenKey(null);
+    gridScroll.current = 0;
+  };
+  const setBrowseMode = (mode: BrowseMode) => {
+    settings.setBrowse(mode);
+    setOpenKey(null);
+    gridScroll.current = 0;
+  };
+  const search = (text: string) => {
+    library.setSearch(text);
+    setOpenKey(null);
+    gridScroll.current = 0;
   };
 
   const { refreshTrack } = library;
@@ -236,7 +251,7 @@ export default function App() {
     <div className="flex h-screen flex-col bg-background text-foreground">
       <Header
         search={library.search}
-        onSearch={library.setSearch}
+        onSearch={search}
         onAddFolder={library.addFolder}
         settings={{
           theme: settings.theme,
@@ -277,7 +292,7 @@ export default function App() {
               ? `${activePlaylist.tracks.length} in playlist`
               : `${tracks.length} tracks`
           }
-          onShowLibrary={showLibrary}
+          onShowLibrary={() => showFolder(null)}
           onShowFolder={showFolder}
           onRemoveFolder={library.removeFolder}
           onOpenPlaylist={(id) => void openPlaylist(id)}
@@ -297,23 +312,46 @@ export default function App() {
               onClose={closePlaylist}
             />
           )}
-          <TrackList
-            // Another view starts at the top.
-            key={activePlaylist?.id ?? activeFolder ?? ''}
-            tracks={displayed}
-            currentPath={currentTrack?.path ?? null}
-            view={activePlaylist ? 'playlist' : activeFolder ? 'folder' : 'library'}
-            libraryEmpty={tracks.length === 0}
-            onPlay={playTrack}
-            onAddFolder={library.addFolder}
-            onStartDrag={startDrag}
-            onOpenMenu={setTrackMenu}
-            selected={selected}
-            onSelect={setSelected}
-            sort={activePlaylist ? undefined : sort}
-            onSort={settings.setSort}
-            onReorder={activePlaylist ? (paths, index) => void pl.reorder(paths, index) : undefined}
-          />
+          {!activePlaylist && tracks.length > 0 && (
+            <BrowseBar mode={settings.browse} onMode={setBrowseMode} />
+          )}
+          {!activePlaylist && browse.openGroup && (
+            <GroupHeader
+              group={browse.openGroup}
+              onBack={() => setOpenKey(null)}
+              onPlay={() => void playFrom(sourceList, 0)}
+            />
+          )}
+          {!activePlaylist && browse.grid && inFolder.length > 0 ? (
+            <GroupGrid
+              key={`${settings.browse}:${activeFolder ?? ''}`}
+              groups={browse.grid}
+              onOpen={setOpenKey}
+              onStartDrag={startDrag}
+              onOpenMenu={setTrackMenu}
+              scrollMemory={gridScroll}
+            />
+          ) : (
+            <TrackList
+              // Another view starts at the top.
+              key={activePlaylist?.id ?? browse.openGroup?.key ?? activeFolder ?? ''}
+              tracks={displayed}
+              currentPath={currentTrack?.path ?? null}
+              view={activePlaylist ? 'playlist' : activeFolder ? 'folder' : 'library'}
+              libraryEmpty={tracks.length === 0}
+              onPlay={playTrack}
+              onAddFolder={library.addFolder}
+              onStartDrag={startDrag}
+              onOpenMenu={setTrackMenu}
+              selected={selected}
+              onSelect={setSelected}
+              sort={activePlaylist || browse.openGroup ? undefined : sort}
+              onSort={settings.setSort}
+              onReorder={
+                activePlaylist ? (paths, index) => void pl.reorder(paths, index) : undefined
+              }
+            />
+          )}
         </main>
 
         <RightPanel

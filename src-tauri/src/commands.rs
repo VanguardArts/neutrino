@@ -19,10 +19,10 @@ use tauri::{AppHandle, Manager, State};
 use crate::audio::{Player, PlayerState, ReplayGainMode};
 use crate::eq::EqSettings;
 use crate::error::{AppError, CmdResult};
+use crate::library::LibraryIndex;
 use crate::media::PlaybackMode as MediaPlaybackMode;
 use crate::metadata::{
-    read_artwork, read_metadata, scan_folder as scan, write_metadata, EditableTags, Track,
-    TrackMetadata,
+    read_artwork, read_metadata, write_metadata, EditableTags, Track, TrackMetadata,
 };
 use crate::paths::{resolve_audio_file, resolve_dir};
 use crate::playlist::{Playlist, PlaylistInfo};
@@ -82,11 +82,45 @@ fn metadata_err(e: String) -> AppError {
 
 // ---- library & tags ---------------------------------------------------------
 
+/// Finds every track in a folder. Files that have not changed since the last
+/// scan are not read again.
 #[tauri::command]
-pub async fn scan_folder(dir: String) -> CmdResult<Vec<Track>> {
+pub async fn scan_folder<R: tauri::Runtime>(
+    app: AppHandle<R>,
+    dir: String,
+) -> CmdResult<Vec<Track>> {
     blocking(move || {
         let root = resolve_dir(&dir)?;
-        scan(&root).map_err(AppError::io)
+        app.state::<LibraryIndex>()
+            .scan(&root)
+            .map_err(AppError::io)
+    })
+    .await
+}
+
+/// What the last scan of these folders found: instant, but maybe out of date.
+#[tauri::command]
+pub async fn library_cached<R: tauri::Runtime>(
+    app: AppHandle<R>,
+    dirs: Vec<String>,
+) -> CmdResult<Vec<Track>> {
+    blocking(move || {
+        // A folder that is gone, such as an unplugged drive, shows no tracks.
+        let dirs: Vec<_> = dirs.iter().filter_map(|d| resolve_dir(d).ok()).collect();
+        Ok(app.state::<LibraryIndex>().cached(&dirs))
+    })
+    .await
+}
+
+/// A thumbnail of a track's cover, for the album grid.
+#[tauri::command]
+pub async fn track_cover<R: tauri::Runtime>(
+    app: AppHandle<R>,
+    path: String,
+) -> CmdResult<Option<String>> {
+    blocking(move || {
+        let path = resolve_audio_file(&path)?;
+        Ok(app.state::<LibraryIndex>().cover(&path))
     })
     .await
 }
@@ -111,13 +145,16 @@ pub async fn read_track(path: String) -> CmdResult<Track> {
 
 /// Reads several tracks, in order. Files that no longer exist are left out.
 #[tauri::command]
-pub async fn read_tracks(paths: Vec<String>) -> CmdResult<Vec<Track>> {
+pub async fn read_tracks<R: tauri::Runtime>(
+    app: AppHandle<R>,
+    paths: Vec<String>,
+) -> CmdResult<Vec<Track>> {
     blocking(move || {
-        Ok(paths
+        let paths: Vec<_> = paths
             .iter()
             .filter_map(|p| resolve_audio_file(p).ok())
-            .map(|p| crate::metadata::read_track(&p))
-            .collect())
+            .collect();
+        Ok(app.state::<LibraryIndex>().read(&paths))
     })
     .await
 }
@@ -400,7 +437,14 @@ pub fn playlist_rename(store: State<'_, StoreState>, id: String, name: String) -
 /// Resolves every entry's tags, so it runs off the main thread.
 #[tauri::command]
 pub async fn playlist_get<R: tauri::Runtime>(app: AppHandle<R>, id: String) -> CmdResult<Playlist> {
-    blocking(move || crate::playlist::get(&app.state::<StoreState>(), &id)).await
+    blocking(move || {
+        crate::playlist::get(
+            &app.state::<StoreState>(),
+            &app.state::<LibraryIndex>(),
+            &id,
+        )
+    })
+    .await
 }
 
 /// Moves entries before `before` (or to the end), within the stored list.

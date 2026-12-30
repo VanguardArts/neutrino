@@ -14,7 +14,8 @@ tauri.ts     ───────────┘               ├─ audio.rs 
                                         ├─ decoder.rs symphonia / opus / wv / ape
                                         ├─ spectrum.rs FFT tap for the visualizer
                                         ├─ eq.rs      10-band biquad EQ
-                                        ├─ metadata.rs lofty tags, art, scan
+                                        ├─ library.rs saved index, thumbnails
+                                        ├─ metadata.rs lofty tags, art
                                         ├─ store.rs   SQLite key-value store
                                         ├─ playlist.rs playlists in the store
                                         └─ media.rs   MPRIS / SMTC / Now Playing
@@ -112,8 +113,11 @@ runs SQL.
 - `playlists/<id>` holds `{ name, paths[] }`. Paths are resolved to tracks
   when a playlist is read, and missing files are hidden but kept in storage.
 
-The track list itself is not persisted. Every folder is rescanned at
-startup (see ROADMAP R3).
+`library.rs` keeps the tags and cover thumbnails of scanned files in a separate
+`library.sqlite3`. It is a cache: a file is read again when its size or
+modification time changes, a damaged index is started over, and raising
+`VERSION` discards it. At launch the UI shows `library_cached` at once, then
+runs `scan_folder`, which reads only new and changed files.
 
 ## Updates
 

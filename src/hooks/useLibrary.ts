@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { open } from '@tauri-apps/plugin-dialog';
 import type { Track } from '../types';
 import { mergeTracks } from '../lib/tracks';
-import { isTauri, readTrack, scanFolder } from '../tauri';
+import { cachedLibrary, isTauri, readTrack, scanFolder } from '../tauri';
 import type { ErrorReporter } from './usePlayback';
 
 /**
@@ -34,11 +34,21 @@ export function useLibrary(reportError: ErrorReporter) {
       // Removing the last folder must drop its tracks too (only externally
       // opened files remain).
       setTracks(openedTracksRef.current);
+      setScanning(false);
       return;
     }
     let cancelled = false;
     (async () => {
       setScanning(true);
+      // First what the last scan found, then whatever has changed since.
+      try {
+        const known = await cachedLibrary(folders);
+        if (!cancelled && known.length > 0) {
+          setTracks(mergeTracks(known, openedTracksRef.current));
+        }
+      } catch (e) {
+        console.warn('[neutrino] could not read the library index:', e);
+      }
       let merged: Track[] = [];
       for (const folder of folders) {
         try {
@@ -49,7 +59,8 @@ export function useLibrary(reportError: ErrorReporter) {
       }
       // Keep externally-opened files even when they live outside a library folder.
       merged = mergeTracks(merged, openedTracksRef.current);
-      if (!cancelled) setTracks(merged);
+      if (cancelled) return;
+      setTracks(merged);
       setScanning(false);
     })();
     return () => {

@@ -29,8 +29,15 @@ Built by [Vanguard Arts SRL](https://vanguardarts.vip/).
   (MKV), all decoded in pure Rust ([Symphonia](https://github.com/pdeljanov/Symphonia),
   `opus-pure`, `wavicle`, `ape-decoder`; no FFmpeg or system codecs required).
 - **Folder-based library** — add one or more folders and Neutrino scans them
-  recursively for audio, reads tags and embedded cover art, and keeps the
-  library in a local SQLite store.
+  recursively for audio. Tags are remembered, so later starts only read what
+  has changed.
+- **Tracks, Albums, and Artists** — sort the track list by any column, or browse
+  by cover. Albums play in disc and track order.
+- **Play queue** — "Play next" and "Add to queue" on any track or album, and a
+  list of what is coming up.
+- **Shuffle without repeats** — every track plays once before any plays again.
+- **Picks up where you left off** — the last track, position, and queue return
+  when you reopen the app.
 - **Full transport** — play/pause, next/previous, seek, volume, shuffle,
   repeat-all, and repeat-one.
 - **Gapless playback** — consecutive tracks flow into one another without a
@@ -48,6 +55,7 @@ Built by [Vanguard Arts SRL](https://vanguardarts.vip/).
   without re-encoding the audio.
 - **Playlists** — create, open, and delete named playlists; drag tracks onto
   them from the library, right-click to add, or add files and whole folders.
+  Drag inside a playlist to reorder it.
 - **10-band equalizer** — real-time biquad DSP with presets, applied in the
   native playback engine (no re-encode).
 - **ReplayGain** — loudness normalization from embedded track/album ReplayGain

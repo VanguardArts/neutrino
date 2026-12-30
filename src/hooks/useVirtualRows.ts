@@ -11,15 +11,16 @@ export function useVirtualRows(
   scroller: RefObject<HTMLElement | null>,
   count: number,
   rowHeight: number,
+  overscan?: number,
 ) {
   const [range, setRange] = useState({ start: 0, end: 0 });
 
   const update = useCallback(() => {
     const el = scroller.current;
     if (!el) return;
-    const next = visibleRange(el.scrollTop, el.clientHeight, count, rowHeight);
+    const next = visibleRange(el.scrollTop, el.clientHeight, count, rowHeight, overscan);
     setRange((r) => (r.start === next.start && r.end === next.end ? r : next));
-  }, [scroller, count, rowHeight]);
+  }, [scroller, count, rowHeight, overscan]);
 
   useLayoutEffect(() => {
     const el = scroller.current;

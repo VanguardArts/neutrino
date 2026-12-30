@@ -16,6 +16,7 @@ describe('restoreSettings', () => {
       autoUpdateCheck: true,
       panel: { nowPlaying: true, details: true, split: 0.6 },
       sort: { key: 'artist', descending: false },
+      browse: 'tracks',
     });
   });
 

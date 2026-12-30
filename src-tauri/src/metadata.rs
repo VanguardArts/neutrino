@@ -20,7 +20,7 @@ use lofty::tag::{Accessor, ItemKey, ItemValue, Tag, TagExt};
 use crate::paths::is_audio_path as is_audio;
 use crate::safe_write::edit_copy_and_swap;
 
-#[derive(Debug, Clone, serde::Serialize)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Track {
     pub path: String,
@@ -513,16 +513,6 @@ pub fn read_replay_gain(path: &str) -> Result<ReplayGainInfo, String> {
     })
 }
 
-/// Scans a directory tree and returns all tracks, sorted by path.
-pub fn scan_folder(root: &Path) -> Result<Vec<Track>, String> {
-    let mut files = Vec::new();
-    collect_audio_files(root, &mut files)?;
-    files.sort();
-
-    let tracks = files.iter().map(|p| read_track(p)).collect();
-    Ok(tracks)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -608,11 +598,10 @@ mod tests {
         for f in ["b/c/2.flac", "a.mp3", "b/1.OGG", "cover.jpg", "notes.txt"] {
             std::fs::write(root.join(f), b"x").unwrap();
         }
-        let got: Vec<String> = scan_folder(root)
-            .unwrap()
-            .into_iter()
-            .map(|t| t.file_name)
-            .collect();
+        let mut files = Vec::new();
+        collect_audio_files(root, &mut files).unwrap();
+        files.sort();
+        let got: Vec<_> = files.iter().map(|f| read_track(f).file_name).collect();
         assert_eq!(got, vec!["a.mp3", "1.OGG", "2.flac"]);
     }
 

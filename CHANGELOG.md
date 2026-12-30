@@ -14,6 +14,11 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **Reorder playlists** by dragging tracks, or with Alt+Up/Down.
 - **Pick up where you left off.** Neutrino reopens with the last track, position,
   and queue, paused.
+- **Albums and Artists.** Browse the library as a grid of covers. Open an album
+  to play it in order; drag or right-click a cover to queue it or add it to a
+  playlist.
+- **Large libraries open at once.** Neutrino remembers the tags it has read, and
+  only reads new and changed files when it starts.
 - The arrow keys move through the track list (hold Shift to select a range).
 
 ### Changed

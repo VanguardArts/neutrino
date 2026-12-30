@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { PlaybackMode, ReplayGainMode } from '../types';
 import { COLLECTION, LIBRARY_KEY, type Accent, type Theme } from '../lib/constants';
 import { clampEqGain, clampPreamp, restoreSettings, type SavedState } from '../lib/settings';
+import type { BrowseMode } from '../lib/albums';
 import { DEFAULT_SORT, type TrackSort } from '../lib/tracks';
 import { DEFAULT_PANEL, type PanelSettings } from '../lib/panes';
 import { isTauri, setEq, setReplayGain, storeGet, storeSet } from '../tauri';
@@ -32,6 +33,7 @@ export function usePersistedSettings(reportError: ErrorReporter, owned: Owned) {
   const [autoUpdateCheck, setAutoUpdateCheck] = useState(true);
   const [panel, setPanel] = useState<PanelSettings>(DEFAULT_PANEL);
   const [sort, setSort] = useState<TrackSort>(DEFAULT_SORT);
+  const [browse, setBrowse] = useState<BrowseMode>('tracks');
   // Becomes true once saved settings are applied, so the background update
   // check never runs before an opt-out has been read.
   const [loaded, setLoaded] = useState(false);
@@ -88,6 +90,7 @@ export function usePersistedSettings(reportError: ErrorReporter, owned: Owned) {
         setAutoUpdateCheck(saved.autoUpdateCheck);
         setPanel(saved.panel);
         setSort(saved.sort);
+        setBrowse(saved.browse);
         try {
           await restoreVolume(saved.volume);
         } catch (e) {
@@ -121,6 +124,7 @@ export function usePersistedSettings(reportError: ErrorReporter, owned: Owned) {
       autoUpdateCheck,
       panel,
       sort,
+      browse,
     };
     storeSet(COLLECTION, LIBRARY_KEY, JSON.stringify(body)).catch((e) =>
       reportError('Could not save settings', e),
@@ -139,6 +143,7 @@ export function usePersistedSettings(reportError: ErrorReporter, owned: Owned) {
     autoUpdateCheck,
     panel,
     sort,
+    browse,
     reportError,
   ]);
 
@@ -161,6 +166,8 @@ export function usePersistedSettings(reportError: ErrorReporter, owned: Owned) {
     setPanel,
     sort,
     setSort,
+    browse,
+    setBrowse,
     loaded,
   };
 }

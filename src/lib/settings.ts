@@ -1,4 +1,5 @@
 import type { PlaybackMode, ReplayGainMode } from '../types';
+import { restoreBrowseMode, type BrowseMode } from './albums';
 import { restoreSort, type TrackSort } from './tracks';
 import { restorePanel, type PanelSettings } from './panes';
 import { ACCENTS, EQ_BAND_COUNT, type Accent, type Theme } from './constants';
@@ -19,6 +20,7 @@ export interface SavedState {
   autoUpdateCheck: boolean;
   panel: PanelSettings;
   sort: TrackSort;
+  browse: BrowseMode;
 }
 
 /** Settings restored from storage, with every field validated. */
@@ -36,6 +38,7 @@ export interface RestoredSettings {
   autoUpdateCheck: boolean;
   panel: PanelSettings;
   sort: TrackSort;
+  browse: BrowseMode;
 }
 
 /**
@@ -64,6 +67,7 @@ export function restoreSettings(saved: Partial<SavedState>): RestoredSettings {
     autoUpdateCheck: saved.autoUpdateCheck !== false,
     panel: restorePanel(saved.panel),
     sort: restoreSort(saved.sort),
+    browse: restoreBrowseMode(saved.browse),
   };
 }
 

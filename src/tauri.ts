@@ -39,6 +39,16 @@ export async function takeOpenedFiles(): Promise<string[]> {
   return invoke<string[]>('take_opened_files');
 }
 
+/** The tracks found by the last scan of these folders, without reading them again. */
+export async function cachedLibrary(dirs: string[]): Promise<Track[]> {
+  return invoke<Track[]>('library_cached', { dirs });
+}
+
+/** A thumbnail of a track's embedded cover, as a `data:` URL. */
+export async function trackCover(path: string): Promise<string | null> {
+  return invoke<string | null>('track_cover', { path });
+}
+
 /** Reads several tracks, in order, leaving out files that no longer exist. */
 export async function readTracks(paths: string[]): Promise<Track[]> {
   return invoke<Track[]>('read_tracks', { paths });
