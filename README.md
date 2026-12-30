@@ -52,10 +52,14 @@ Built by [Vanguard Arts SRL](https://vanguardarts.vip/).
 - **Tag viewer & editor** — inspect every embedded tag field (frame-by-frame)
   and edit the standard fields (title, artist, album, album artist, genre,
   year, track, disc, composer, comment), written back natively via `lofty`
-  without re-encoding the audio.
+  without re-encoding the audio. Edit artist, album, genre, and more on several
+  tracks at once.
+- **Lyrics** — from the file's tags or an `.lrc` file next to it, following the
+  song when they are timed. Nothing is looked up online.
+- **Sleep timer** — pause after a while, or after the current track.
 - **Playlists** — create, open, and delete named playlists; drag tracks onto
   them from the library, right-click to add, or add files and whole folders.
-  Drag inside a playlist to reorder it.
+  Drag inside a playlist to reorder it. Import and export M3U files.
 - **10-band equalizer** — real-time biquad DSP with presets, applied in the
   native playback engine (no re-encode).
 - **ReplayGain** — loudness normalization from embedded track/album ReplayGain

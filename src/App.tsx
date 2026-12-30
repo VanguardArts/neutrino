@@ -19,6 +19,7 @@ import { useTauriEvent } from './hooks/useTauriEvent';
 import { useTrackDrag } from './hooks/useTrackDrag';
 import { useSession } from './hooks/useSession';
 import { useBrowse } from './hooks/useBrowse';
+import { useSleepTimer } from './hooks/useSleepTimer';
 import { usePanes } from './hooks/usePanes';
 import { useUpdater } from './hooks/useUpdater';
 import { PaneButtons } from './components/PaneButtons';
@@ -33,6 +34,7 @@ import { TrackMenu } from './components/TrackMenu';
 import type { TrackMenuRequest } from './components/TrackMenu';
 import { RightPanel, type DetailsTab } from './components/RightPanel';
 import { Transport } from './components/Transport';
+import { BatchTagEditor } from './BatchTagEditor';
 import { MetadataEditor } from './MetadataEditor';
 import { Equalizer } from './Equalizer';
 import { useToast } from './components/Toasts';
@@ -57,10 +59,16 @@ export default function App() {
   });
   useTheme(settings.theme, settings.accent);
   useSession(playback, settings.loaded);
+  const sleep = useSleepTimer(playback.pausePlayback);
+  const cancelSleep = () => {
+    sleep.cancel();
+    playback.setStopAfterCurrent(false);
+  };
   const updater = useUpdater(reportError, notify, settings.loaded && settings.autoUpdateCheck);
 
   const [appVersion, setAppVersion] = useState('');
   const [editingTrack, setEditingTrack] = useState<Track | null>(null);
+  const [batchTracks, setBatchTracks] = useState<Track[] | null>(null);
   const [eqOpen, setEqOpen] = useState(false);
 
   useEffect(() => {
@@ -240,12 +248,14 @@ export default function App() {
     gridScroll.current = 0;
   };
 
-  const { refreshTrack } = library;
-  const handleTagsSaved = useCallback(() => {
-    if (!editingTrack) return;
-    void refreshTrack(editingTrack.path);
-    void reloadOpenPlaylist();
-  }, [editingTrack, refreshTrack, reloadOpenPlaylist]);
+  const { refreshTracks } = library;
+  const handleTagsSaved = useCallback(
+    (paths: string[]) => {
+      void refreshTracks(paths);
+      void reloadOpenPlaylist();
+    },
+    [refreshTracks, reloadOpenPlaylist],
+  );
 
   return (
     <div className="flex h-screen flex-col bg-background text-foreground">
@@ -299,6 +309,7 @@ export default function App() {
           onDeletePlaylist={(id) => void pl.remove(id)}
           onRenamePlaylist={(id, name) => void pl.rename(id, name)}
           onCreatePlaylist={createPlaylist}
+          onImportPlaylist={() => void pl.importFile()}
           droppedTrackCount={droppedPaths.length}
           onCancelCreate={() => setDroppedPaths([])}
         />
@@ -309,6 +320,7 @@ export default function App() {
               playlist={activePlaylist}
               onAddFiles={pl.addFiles}
               onAddFolder={pl.addFolder}
+              onExport={() => void pl.exportFile()}
               onClose={closePlaylist}
             />
           )}
@@ -361,7 +373,13 @@ export default function App() {
           split={settings.panel.split}
           onSplit={(split) => setPanel((p) => ({ ...p, split }))}
           onClosePane={(id) => panes.setPane(id, false)}
-          nowPlaying={{ track: currentTrack, artwork: playback.artwork, isPlaying }}
+          nowPlaying={{
+            track: currentTrack,
+            artwork: playback.artwork,
+            isPlaying,
+            positionSecs: player.positionSecs,
+            onSeek: playback.onSeek,
+          }}
           tab={detailsTab}
           onTab={setDetailsTab}
           queue={{
@@ -387,6 +405,19 @@ export default function App() {
         onSeek={playback.onSeek}
         onCycleMode={() => playback.setMode(cycleMode(playback.mode))}
         onOpenEq={() => setEqOpen(true)}
+        sleep={{
+          minutesLeft: sleep.minutesLeft,
+          endOfTrack: playback.stopAfterCurrent,
+          onStart: (minutes) => {
+            playback.setStopAfterCurrent(false);
+            sleep.start(minutes);
+          },
+          onEndOfTrack: () => {
+            sleep.cancel();
+            playback.setStopAfterCurrent(true);
+          },
+          onCancel: cancelSleep,
+        }}
         queueOpen={queueOpen}
         onToggleQueue={toggleQueue}
         onPrev={playback.prev}
@@ -419,7 +450,9 @@ export default function App() {
             playback.addToQueue(menuTracks);
             notify(`Added ${countTracks(menuTracks.length)} to the queue`);
           }}
-          onEditTags={() => setEditingTrack(menuTracks[0])}
+          onEditTags={() =>
+            menuTracks.length === 1 ? setEditingTrack(menuTracks[0]) : setBatchTracks(menuTracks)
+          }
           onShowInfo={() => {
             setDetailsTab('track');
             panes.setPane('details', true);
@@ -445,6 +478,14 @@ export default function App() {
         <MetadataEditor
           track={editingTrack}
           onClose={() => setEditingTrack(null)}
+          onSaved={() => handleTagsSaved([editingTrack.path])}
+        />
+      )}
+
+      {batchTracks && (
+        <BatchTagEditor
+          tracks={batchTracks}
+          onClose={() => setBatchTracks(null)}
           onSaved={handleTagsSaved}
         />
       )}

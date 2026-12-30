@@ -4,12 +4,15 @@ import { cn } from '../lib/utils';
 import { FRAME_VIEWS, VISUALIZER_STYLES, type FrameView } from '../lib/constants';
 import type { Track } from '../types';
 import { Visualizer, type VisualizerStyle } from '../Visualizer';
+import { LyricsView } from './LyricsView';
 import { ListMusicIcon, MusicNoteIcon, TagIcon, XIcon } from '../icons';
 
 interface NowPlayingProps {
   track: Track | null;
   artwork: string | null;
   isPlaying: boolean;
+  positionSecs: number;
+  onSeek: (secs: number) => void;
   frameView: FrameView;
   onFrameView: (v: FrameView) => void;
   visualizerStyle: VisualizerStyle;
@@ -19,7 +22,7 @@ interface NowPlayingProps {
 }
 
 /**
- * Artwork or visualizer, title/artist/album, and "Edit tags". The picture
+ * Artwork, visualizer, or lyrics, title/artist/album, and "Edit tags". The picture
  * shrinks to whatever height its pane has left.
  */
 export function NowPlaying(props: NowPlayingProps) {
@@ -29,7 +32,7 @@ export function NowPlaying(props: NowPlayingProps) {
     <section aria-label="Now playing" className="flex h-full flex-col">
       <div className="flex shrink-0 items-center gap-2 px-4 pt-3">
         {track ? (
-          <div className="grid flex-1 grid-cols-2 rounded-md bg-secondary p-0.5">
+          <div className="grid flex-1 grid-cols-3 rounded-md bg-secondary p-0.5">
             {FRAME_VIEWS.map((v) => (
               <button
                 key={v.id}
@@ -61,44 +64,50 @@ export function NowPlaying(props: NowPlayingProps) {
 
       {track ? (
         <div className="flex min-h-0 flex-1 flex-col items-center justify-center px-6 py-3">
-          {/* As tall as the pane is wide, less if there is no room; the square
+          {frameView === 'lyrics' ? (
+            <LyricsView path={track.path} positionSecs={props.positionSecs} onSeek={props.onSeek} />
+          ) : (
+            <>
+              {/* As tall as the pane is wide, less if there is no room; the square
               inside fits both dimensions. */}
-          <div className="flex min-h-0 w-full shrink basis-60 items-center justify-center [container-type:size]">
-            <div className="@container relative aspect-square w-[min(100cqw,100cqh)] overflow-hidden rounded-md border bg-card">
-              {frameView === 'artwork' ? (
-                artwork ? (
-                  <img src={artwork} alt={track.title} className="h-full w-full object-cover" />
-                ) : (
-                  <div className="flex h-full w-full items-center justify-center bg-secondary">
-                    <MusicNoteIcon className="h-1/4 w-1/4 text-muted-foreground" />
-                  </div>
-                )
-              ) : (
-                <>
-                  <Visualizer style={visualizerStyle} live={isPlaying} artwork={artwork} />
-                  <div className="pointer-events-none absolute inset-x-0 top-0 hidden justify-center p-2 @[13rem]:flex">
-                    <div className="pointer-events-auto flex overflow-hidden rounded-md border bg-background/70 backdrop-blur-sm">
-                      {VISUALIZER_STYLES.map((s) => (
-                        <button
-                          key={s.id}
-                          onClick={() => props.onVisualizerStyle(s.id)}
-                          aria-pressed={visualizerStyle === s.id}
-                          className={cn(
-                            'px-2 py-1 text-[0.6rem] uppercase tracking-wide transition-colors',
-                            visualizerStyle === s.id
-                              ? 'bg-primary/20 text-primary'
-                              : 'text-muted-foreground hover:text-foreground',
-                          )}
-                        >
-                          {s.label}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                </>
-              )}
-            </div>
-          </div>
+              <div className="flex min-h-0 w-full shrink basis-60 items-center justify-center [container-type:size]">
+                <div className="@container relative aspect-square w-[min(100cqw,100cqh)] overflow-hidden rounded-md border bg-card">
+                  {frameView === 'artwork' ? (
+                    artwork ? (
+                      <img src={artwork} alt={track.title} className="h-full w-full object-cover" />
+                    ) : (
+                      <div className="flex h-full w-full items-center justify-center bg-secondary">
+                        <MusicNoteIcon className="h-1/4 w-1/4 text-muted-foreground" />
+                      </div>
+                    )
+                  ) : (
+                    <>
+                      <Visualizer style={visualizerStyle} live={isPlaying} artwork={artwork} />
+                      <div className="pointer-events-none absolute inset-x-0 top-0 hidden justify-center p-2 @[13rem]:flex">
+                        <div className="pointer-events-auto flex overflow-hidden rounded-md border bg-background/70 backdrop-blur-sm">
+                          {VISUALIZER_STYLES.map((s) => (
+                            <button
+                              key={s.id}
+                              onClick={() => props.onVisualizerStyle(s.id)}
+                              aria-pressed={visualizerStyle === s.id}
+                              className={cn(
+                                'px-2 py-1 text-[0.6rem] uppercase tracking-wide transition-colors',
+                                visualizerStyle === s.id
+                                  ? 'bg-primary/20 text-primary'
+                                  : 'text-muted-foreground hover:text-foreground',
+                              )}
+                            >
+                              {s.label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    </>
+                  )}
+                </div>
+              </div>
+            </>
+          )}
 
           <div className="mt-3 w-full shrink-0 text-center">
             <div className="truncate text-base font-medium">{track.title}</div>

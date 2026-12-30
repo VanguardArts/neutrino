@@ -22,10 +22,11 @@ use crate::error::{AppError, CmdResult};
 use crate::library::LibraryIndex;
 use crate::media::PlaybackMode as MediaPlaybackMode;
 use crate::metadata::{
-    read_artwork, read_metadata, write_metadata, EditableTags, Track, TrackMetadata,
+    read_artwork, read_lyrics, read_metadata, write_metadata, EditableTags, TagChanges, Track,
+    TrackMetadata,
 };
 use crate::paths::{resolve_audio_file, resolve_dir};
-use crate::playlist::{Playlist, PlaylistInfo};
+use crate::playlist::{Imported, Playlist, PlaylistInfo};
 use crate::spectrum::SpectrumFrame;
 use crate::store::StoreState;
 use crate::PendingFiles;
@@ -36,6 +37,8 @@ pub struct ReplayGainSettings {
     pub mode: String,
     pub preamp_db: f32,
 }
+
+const MAX_LYRICS_BYTES: u64 = 1024 * 1024;
 
 /// Runs blocking work on Tauri's blocking pool and flattens the join error.
 async fn blocking<T, F>(f: F) -> CmdResult<T>
@@ -173,6 +176,36 @@ pub async fn write_track_metadata(path: String, edits: EditableTags) -> CmdResul
     blocking(move || {
         resolve_audio_file(&path)?;
         write_metadata(&path, edits).map_err(|e| classify(&path, e, metadata_err))
+    })
+    .await
+}
+
+/// Changes only the given tags of a file. For editing several tracks at once.
+#[tauri::command]
+pub async fn update_track_tags(path: String, changes: TagChanges) -> CmdResult<()> {
+    blocking(move || {
+        resolve_audio_file(&path)?;
+        write_metadata(&path, changes).map_err(|e| classify(&path, e, metadata_err))
+    })
+    .await
+}
+
+/// A track's lyrics: an `.lrc` file of the same name next to it, or else the
+/// ones in its tags.
+#[tauri::command]
+pub async fn track_lyrics(path: String) -> CmdResult<Option<String>> {
+    blocking(move || {
+        let file = resolve_audio_file(&path)?;
+        for ext in ["lrc", "LRC"] {
+            let lrc = file.with_extension(ext);
+            if lrc.is_file() {
+                match crate::textfile::read(&lrc, MAX_LYRICS_BYTES) {
+                    Ok(text) => return Ok(Some(text)),
+                    Err(e) => eprintln!("[neutrino] lyrics file: {}", e.message),
+                }
+            }
+        }
+        read_lyrics(&file).map_err(|e| classify(&path, e, metadata_err))
     })
     .await
 }
@@ -443,6 +476,34 @@ pub async fn playlist_get<R: tauri::Runtime>(app: AppHandle<R>, id: String) -> C
             &app.state::<LibraryIndex>(),
             &id,
         )
+    })
+    .await
+}
+
+/// Creates a playlist from an M3U file.
+#[tauri::command]
+pub async fn playlist_import<R: tauri::Runtime>(
+    app: AppHandle<R>,
+    file: String,
+) -> CmdResult<Imported> {
+    blocking(move || crate::playlist::import(&app.state::<StoreState>(), &file)).await
+}
+
+/// Writes a playlist to an M3U file. Returns the path written.
+#[tauri::command]
+pub async fn playlist_export<R: tauri::Runtime>(
+    app: AppHandle<R>,
+    id: String,
+    file: String,
+) -> CmdResult<String> {
+    blocking(move || {
+        crate::playlist::export(
+            &app.state::<StoreState>(),
+            &app.state::<LibraryIndex>(),
+            &id,
+            &file,
+        )
+        .map(|p| p.to_string_lossy().into_owned())
     })
     .await
 }

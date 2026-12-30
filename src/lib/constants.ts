@@ -45,10 +45,11 @@ export const ACCENT_LIST: Accent[] = ['violet', 'blue', 'cyan', 'emerald', 'rose
 /** Ready-to-use seek steps (seconds) shown as quick-pick chips. */
 export const SEEK_PRESET_SECS = [1, 2, 3, 4, 5, 10, 15, 30];
 
-export type FrameView = 'artwork' | 'visualizer';
+export type FrameView = 'artwork' | 'visualizer' | 'lyrics';
 export const FRAME_VIEWS: { id: FrameView; label: string }[] = [
   { id: 'artwork', label: 'Artwork' },
   { id: 'visualizer', label: 'Visualizer' },
+  { id: 'lyrics', label: 'Lyrics' },
 ];
 
 export const VISUALIZER_STYLES: { id: VisualizerStyle; label: string }[] = [

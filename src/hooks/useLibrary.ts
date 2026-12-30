@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { open } from '@tauri-apps/plugin-dialog';
 import type { Track } from '../types';
 import { mergeTracks } from '../lib/tracks';
-import { cachedLibrary, isTauri, readTrack, scanFolder } from '../tauri';
+import { cachedLibrary, isTauri, readTrack, readTracks, scanFolder } from '../tauri';
 import type { ErrorReporter } from './usePlayback';
 
 /**
@@ -112,12 +112,14 @@ export function useLibrary(reportError: ErrorReporter) {
     [reportError, setTracks],
   );
 
-  /** Re-reads one track's tags (after an edit) and updates it in place. */
-  const refreshTrack = useCallback(
-    async (path: string) => {
+  /** Re-reads the tags of edited tracks and updates them in place. */
+  const refreshTracks = useCallback(
+    async (paths: string[]) => {
       try {
-        const updated = await readTrack(path);
-        setTracks(tracksRef.current.map((t) => (t.path === path ? updated : t)));
+        const updated = new Map((await readTracks(paths)).map((t) => [t.path, t]));
+        const update = (t: Track) => updated.get(t.path) ?? t;
+        openedTracksRef.current = openedTracksRef.current.map(update);
+        setTracks(tracksRef.current.map(update));
       } catch (e) {
         reportError('Could not re-read the edited tags', e);
       }
@@ -137,6 +139,6 @@ export function useLibrary(reportError: ErrorReporter) {
     addFolder,
     removeFolder,
     addOpenedFiles,
-    refreshTrack,
+    refreshTracks,
   };
 }

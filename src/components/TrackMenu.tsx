@@ -64,7 +64,6 @@ export function TrackMenu(props: TrackMenuProps) {
       label: 'Edit tags…',
       icon: <PencilIcon size={13} />,
       separated: true,
-      disabled: many,
       onSelect: props.onEditTags,
     },
     { label: 'Track info', icon: <InfoIcon size={13} />, onSelect: props.onShowInfo },

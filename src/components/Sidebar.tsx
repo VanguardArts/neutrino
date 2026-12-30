@@ -5,7 +5,7 @@ import { Button } from '../ui/button';
 import { cn } from '../lib/utils';
 import { folderLabel } from '../lib/tracks';
 import type { PlaylistInfo } from '../types';
-import { FolderIcon, ListMusicIcon, PencilIcon, PlusIcon, XIcon } from '../icons';
+import { ImportIcon, FolderIcon, ListMusicIcon, PencilIcon, PlusIcon, XIcon } from '../icons';
 import { MenuList, MenuSurface } from './ContextMenu';
 
 interface SidebarProps {
@@ -24,6 +24,7 @@ interface SidebarProps {
   onRenamePlaylist: (id: string, name: string) => void;
   /** Resolves `true` when the playlist was created (the input then closes). */
   onCreatePlaylist: (name: string) => Promise<boolean>;
+  onImportPlaylist: () => void;
   /** Tracks dropped on "new playlist": opens the name box to collect a name. */
   droppedTrackCount: number;
   /** The name box was closed without creating a playlist. */
@@ -46,6 +47,7 @@ export function Sidebar(props: SidebarProps) {
     onDeletePlaylist,
     onRenamePlaylist,
     onCreatePlaylist,
+    onImportPlaylist,
     droppedTrackCount,
     onCancelCreate,
   } = props;
@@ -135,14 +137,24 @@ export function Sidebar(props: SidebarProps) {
         <div className="flex flex-col gap-1 border-t px-3 py-2">
           <div className="flex items-center justify-between px-2 pb-1">
             <div className="caption">Playlists</div>
-            <button
-              onClick={() => setCreating(true)}
-              className="text-muted-foreground hover:text-foreground"
-              aria-label="New playlist"
-              title="New playlist"
-            >
-              <PlusIcon size={14} />
-            </button>
+            <div className="flex gap-2">
+              <button
+                onClick={onImportPlaylist}
+                className="text-muted-foreground hover:text-foreground"
+                aria-label="Import playlist"
+                title="Import an M3U playlist"
+              >
+                <ImportIcon size={14} />
+              </button>
+              <button
+                onClick={() => setCreating(true)}
+                className="text-muted-foreground hover:text-foreground"
+                aria-label="New playlist"
+                title="New playlist"
+              >
+                <PlusIcon size={14} />
+              </button>
+            </div>
           </div>
           {droppedTrackCount > 0 && (
             <div className="px-2 text-xs text-muted-foreground">

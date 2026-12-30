@@ -4,6 +4,7 @@
 //! id under the `playlists` collection. Track paths are resolved to full
 //! [`Track`] metadata on read so the frontend never has to do N round-trips.
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -12,7 +13,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::AppError;
 use crate::library::LibraryIndex;
+use crate::m3u;
 use crate::metadata::Track;
+use crate::paths::resolve_audio_file;
 use crate::store::StoreState;
 
 const COLLECTION: &str = "playlists";
@@ -214,6 +217,67 @@ pub fn get(store: &StoreState, index: &LibraryIndex, id: &str) -> Result<Playlis
     })
 }
 
+/// The result of importing a playlist file.
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Imported {
+    pub playlist: PlaylistInfo,
+    /// Entries left out because the file does not exist or is not supported.
+    pub missing: usize,
+}
+
+/// Creates a playlist from an M3U file.
+pub fn import(store: &StoreState, file: &str) -> Result<Imported, AppError> {
+    let (name, entries) = m3u::read(file)?;
+    let total = entries.len();
+    let paths: Vec<String> = entries
+        .into_iter()
+        .flatten()
+        .map(|p| p.to_string_lossy().into_owned())
+        .filter(|p| resolve_audio_file(p).is_ok())
+        .collect();
+    if paths.is_empty() {
+        return Err(AppError::invalid(
+            "none of the tracks in this playlist were found",
+        ));
+    }
+    let missing = total - paths.len();
+    let name = if name.trim().is_empty() {
+        "Imported playlist"
+    } else {
+        &name
+    };
+    let created = create(store, name)?;
+    let playlist = add_tracks(store, &created.id, paths)?;
+    Ok(Imported { playlist, missing })
+}
+
+/// Writes a playlist to an M3U file, including entries whose files are
+/// temporarily missing. Returns the path written.
+pub fn export(
+    store: &StoreState,
+    index: &LibraryIndex,
+    id: &str,
+    file: &str,
+) -> Result<PathBuf, AppError> {
+    let data = read_data(store, id)?.ok_or_else(not_found)?;
+    let paths: Vec<PathBuf> = data.paths.iter().map(PathBuf::from).collect();
+    let mut known: HashMap<String, Track> = index
+        .read(&paths)
+        .into_iter()
+        .map(|t| (t.path.clone(), t))
+        .collect();
+    let entries: Vec<_> = data
+        .paths
+        .into_iter()
+        .map(|p| {
+            let track = known.remove(&p);
+            (p, track)
+        })
+        .collect();
+    m3u::write(file, &entries)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -349,5 +413,42 @@ mod tests {
             add_tracks(&s, "x", vec![]).unwrap_err().kind,
             ErrorKind::NotFound
         );
+    }
+
+    #[test]
+    fn export_then_import_keeps_order_and_counts_missing() {
+        let t = TempDir::new("pl-m3u");
+        let s = StoreState::new(t.path().join("data"));
+        let song = |n: &str| {
+            let p = t.path().join(n);
+            std::fs::write(&p, b"x").unwrap();
+            p.to_str().unwrap().to_string()
+        };
+        let (b, a) = (song("b.mp3"), song("a.mp3"));
+        let gone = t.path().join("gone.mp3").to_str().unwrap().to_string();
+        let pl = create(&s, "Mine").unwrap();
+        add_tracks(&s, &pl.id, vec![b.clone(), gone, a.clone()]).unwrap();
+
+        let file = t.path().join("Out.m3u8");
+        let file = file.to_str().unwrap();
+        export(&s, &index(&t), &pl.id, file).unwrap();
+        let text = std::fs::read_to_string(file).unwrap();
+        assert_eq!(
+            text,
+            "#EXTM3U\n#EXTINF:0,b\nb.mp3\ngone.mp3\n#EXTINF:0,a\na.mp3\n"
+        );
+
+        let got = import(&s, file).unwrap();
+        assert_eq!((got.playlist.name.as_str(), got.missing), ("Out", 1));
+        let tracks = get(&s, &index(&t), &got.playlist.id).unwrap().tracks;
+        assert_eq!(
+            tracks.iter().map(|t| t.path.clone()).collect::<Vec<_>>(),
+            [b, a]
+        );
+
+        // Nothing is created when no track is found.
+        std::fs::write(file, "nope.mp3").unwrap();
+        assert!(import(&s, file).is_err());
+        assert_eq!(list(&s).unwrap().len(), 2);
     }
 }

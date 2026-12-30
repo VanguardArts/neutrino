@@ -159,6 +159,40 @@ pub struct EditableTags {
     pub comment: String,
 }
 
+/// Changes to some of a file's tags. `None` leaves a tag alone; an empty string
+/// clears it.
+#[derive(Debug, Clone, Default, serde::Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct TagChanges {
+    pub title: Option<String>,
+    pub artist: Option<String>,
+    pub album_artist: Option<String>,
+    pub album: Option<String>,
+    pub genre: Option<String>,
+    pub year: Option<String>,
+    pub track: Option<String>,
+    pub disc: Option<String>,
+    pub composer: Option<String>,
+    pub comment: Option<String>,
+}
+
+impl From<EditableTags> for TagChanges {
+    fn from(t: EditableTags) -> Self {
+        Self {
+            title: Some(t.title),
+            artist: Some(t.artist),
+            album_artist: Some(t.album_artist),
+            album: Some(t.album),
+            genre: Some(t.genre),
+            year: Some(t.year),
+            track: Some(t.track),
+            disc: Some(t.disc),
+            composer: Some(t.composer),
+            comment: Some(t.comment),
+        }
+    }
+}
+
 /// Everything the metadata panel needs: technical details, every embedded field
 /// (for the read-only viewer), and the editable standard fields.
 #[derive(Debug, Clone, serde::Serialize)]
@@ -315,13 +349,14 @@ fn verify_written(path: &Path, file_type: FileType, had_audio: bool) -> Result<(
     Ok(())
 }
 
-/// Applies tag edits and writes them back to the file. Empty string fields
-/// clear their tag; numeric fields that fail to parse are left as-is.
+/// Applies tag changes and writes them back to the file. Empty strings clear
+/// their tag; numeric fields that fail to parse are left as-is.
 ///
 /// The tags are written to a temporary copy that is checked and then swapped
 /// in, so a failure leaves the original untouched, and playback of the same
 /// file carries on undisturbed (see [`crate::safe_write`]).
-pub fn write_metadata(path: &str, edits: EditableTags) -> Result<(), String> {
+pub fn write_metadata(path: &str, changes: impl Into<TagChanges>) -> Result<(), String> {
+    let changes: TagChanges = changes.into();
     let p = Path::new(path);
     let mut tagged = lofty::read_from_path(p).map_err(|e| e.to_string())?;
 
@@ -342,73 +377,67 @@ pub fn write_metadata(path: &str, edits: EditableTags) -> Result<(), String> {
         },
     };
 
-    // Text fields — set when non-empty, clear when empty.
-    if edits.title.trim().is_empty() {
-        tag.remove_title();
-    } else {
-        tag.set_title(edits.title.trim().to_string());
-    }
-    if edits.artist.trim().is_empty() {
-        tag.remove_artist();
-    } else {
-        tag.set_artist(edits.artist.trim().to_string());
-    }
-    if edits.album.trim().is_empty() {
-        tag.remove_album();
-    } else {
-        tag.set_album(edits.album.trim().to_string());
-    }
-    if edits.genre.trim().is_empty() {
-        tag.remove_genre();
-    } else {
-        tag.set_genre(edits.genre.trim().to_string());
-    }
-    if edits.comment.trim().is_empty() {
-        tag.remove_comment();
-    } else {
-        tag.set_comment(edits.comment.trim().to_string());
-    }
-
     // Album artist and composer are not in the standard Accessor set.
-    if edits.album_artist.trim().is_empty() {
-        tag.remove_key(&ItemKey::AlbumArtist);
-    } else {
-        tag.insert_text(ItemKey::AlbumArtist, edits.album_artist.trim().to_string());
-    }
-    if edits.composer.trim().is_empty() {
-        tag.remove_key(&ItemKey::Composer);
-    } else {
-        tag.insert_text(ItemKey::Composer, edits.composer.trim().to_string());
-    }
-
-    // Year.
-    if edits.year.trim().is_empty() {
-        tag.remove_year();
-    } else if let Ok(y) = edits.year.trim().parse::<u32>() {
-        tag.set_year(y);
-    }
-
-    // Track number/total.
-    if edits.track.trim().is_empty() {
-        tag.remove_track();
-        tag.remove_track_total();
-    } else if let Some((n, total)) = parse_pair(&edits.track) {
-        tag.set_track(n);
-        match total {
-            Some(t) => tag.set_track_total(t),
-            None => tag.remove_track_total(),
+    let texts = [
+        (&changes.title, ItemKey::TrackTitle),
+        (&changes.artist, ItemKey::TrackArtist),
+        (&changes.album_artist, ItemKey::AlbumArtist),
+        (&changes.album, ItemKey::AlbumTitle),
+        (&changes.genre, ItemKey::Genre),
+        (&changes.composer, ItemKey::Composer),
+        (&changes.comment, ItemKey::Comment),
+    ];
+    for (value, key) in texts {
+        match value.as_deref().map(str::trim) {
+            None => {}
+            Some("") => tag.remove_key(&key),
+            Some(text) => {
+                tag.insert_text(key, text.to_string());
+            }
         }
     }
 
-    // Disc number/total.
-    if edits.disc.trim().is_empty() {
-        tag.remove_disk();
-        tag.remove_disk_total();
-    } else if let Some((n, total)) = parse_pair(&edits.disc) {
-        tag.set_disk(n);
-        match total {
-            Some(t) => tag.set_disk_total(t),
-            None => tag.remove_disk_total(),
+    match changes.year.as_deref().map(str::trim) {
+        None => {}
+        Some("") => tag.remove_year(),
+        Some(year) => {
+            if let Ok(y) = year.parse() {
+                tag.set_year(y);
+            }
+        }
+    }
+
+    // Track and disc: number, or number/total.
+    match changes.track.as_deref().map(str::trim) {
+        None => {}
+        Some("") => {
+            tag.remove_track();
+            tag.remove_track_total();
+        }
+        Some(track) => {
+            if let Some((n, total)) = parse_pair(track) {
+                tag.set_track(n);
+                match total {
+                    Some(t) => tag.set_track_total(t),
+                    None => tag.remove_track_total(),
+                }
+            }
+        }
+    }
+    match changes.disc.as_deref().map(str::trim) {
+        None => {}
+        Some("") => {
+            tag.remove_disk();
+            tag.remove_disk_total();
+        }
+        Some(disc) => {
+            if let Some((n, total)) = parse_pair(disc) {
+                tag.set_disk(n);
+                match total {
+                    Some(t) => tag.set_disk_total(t),
+                    None => tag.remove_disk_total(),
+                }
+            }
         }
     }
 
@@ -417,6 +446,28 @@ pub fn write_metadata(path: &str, edits: EditableTags) -> Result<(), String> {
             .map_err(|e| e.to_string())?;
         verify_written(copy, file_type, had_audio)
     })
+}
+
+/// The lyrics stored in a file's tags, plain or with LRC time stamps.
+pub fn read_lyrics(path: &Path) -> Result<Option<String>, String> {
+    let tagged = lofty::read_from_path(path).map_err(|e| e.to_string())?;
+    let found = tagged
+        .tags()
+        .iter()
+        .flat_map(|t| t.items())
+        .filter(|item| match item.key() {
+            ItemKey::Lyrics => true,
+            // Names some taggers use in FLAC and Ogg files.
+            ItemKey::Unknown(name) => {
+                name.eq_ignore_ascii_case("UNSYNCEDLYRICS")
+                    || name.eq_ignore_ascii_case("SYNCEDLYRICS")
+            }
+            _ => false,
+        })
+        .filter_map(|item| item.value().text())
+        .find(|text| !text.trim().is_empty())
+        .map(str::to_string);
+    Ok(found)
 }
 
 /// Extracts the embedded cover art as raw bytes plus a file extension.
@@ -618,6 +669,54 @@ mod tests {
         let mut files = Vec::new();
         collect_audio_files(root, &mut files).unwrap();
         assert_eq!(files.len(), 1, "{files:?}");
+    }
+
+    #[test]
+    fn changing_one_tag_leaves_the_others() {
+        let t = TempDir::new("meta-patch");
+        let f = t.path().join("tone.wav");
+        std::fs::write(&f, tiny_wav()).unwrap();
+        let p = f.to_str().unwrap();
+        write_metadata(
+            p,
+            EditableTags {
+                title: "Title".into(),
+                artist: "Artist".into(),
+                genre: "Rock".into(),
+                year: "1999".into(),
+                track: "3/12".into(),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        write_metadata(
+            p,
+            TagChanges {
+                album: Some("Album".into()),
+                genre: Some(String::new()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let tags = read_metadata(p).unwrap().editable;
+        assert_eq!(tags.title, "Title");
+        assert_eq!(tags.artist, "Artist");
+        assert_eq!(tags.album, "Album");
+        assert_eq!(tags.genre, "");
+        assert_eq!(tags.year, "1999");
+        assert_eq!(tags.track, "3/12");
+    }
+
+    #[test]
+    fn reads_embedded_lyrics() {
+        let t = TempDir::new("meta-lyrics");
+        let f = t.path().join("tone.wav");
+        std::fs::write(&f, tiny_wav()).unwrap();
+        assert_eq!(read_lyrics(&f).unwrap(), None);
+        let mut tag = Tag::new(lofty::tag::TagType::Id3v2);
+        tag.insert_text(ItemKey::Lyrics, "la\nla".into());
+        tag.save_to_path(&f, WriteOptions::default()).unwrap();
+        assert_eq!(read_lyrics(&f).unwrap().as_deref(), Some("la\nla"));
     }
 
     #[test]

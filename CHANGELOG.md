@@ -19,6 +19,14 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   playlist.
 - **Large libraries open at once.** Neutrino remembers the tags it has read, and
   only reads new and changed files when it starts.
+- **Lyrics**, as a third view next to Artwork and Visualizer. They come from the
+  file's tags or an `.lrc` file next to it. Timed lyrics follow the song, and
+  clicking a line jumps to it.
+- **Sleep timer.** The moon button pauses playback after 15 to 90 minutes, or
+  after the current track.
+- **Edit tags of several tracks at once.** Select them, right-click, and pick
+  "Edit tags…". Only the fields you tick are changed.
+- **Playlist files.** Import and export playlists as M3U.
 - The arrow keys move through the track list (hold Shift to select a range).
 
 ### Changed

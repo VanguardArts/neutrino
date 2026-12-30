@@ -303,3 +303,45 @@ export function ChevronLeftIcon(props: IconProps) {
     </svg>
   );
 }
+
+export function MoonIcon(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z" />
+    </svg>
+  );
+}
+
+/** Lines of text, for lyrics. */
+export function LyricsIcon(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <path d="M6 6h12" />
+      <path d="M4 10.5h16" />
+      <path d="M7 15h10" />
+      <path d="M9 19.5h6" />
+    </svg>
+  );
+}
+
+/** An arrow into a tray. */
+export function ImportIcon(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <path d="M12 3v12" />
+      <path d="m7 10 5 5 5-5" />
+      <path d="M4 20h16" />
+    </svg>
+  );
+}
+
+/** An arrow out of a tray. */
+export function ExportIcon(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <path d="M12 15V3" />
+      <path d="m7 8 5-5 5 5" />
+      <path d="M4 20h16" />
+    </svg>
+  );
+}

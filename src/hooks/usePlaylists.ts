@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { open } from '@tauri-apps/plugin-dialog';
+import { open, save } from '@tauri-apps/plugin-dialog';
 import type { Playlist, PlaylistInfo } from '../types';
 import { AUDIO_EXTENSIONS } from '../lib/constants';
 import { addedMessage, countTracks } from '../lib/drag';
@@ -8,7 +8,9 @@ import {
   addPlaylistTracks,
   createPlaylist,
   deletePlaylist,
+  exportPlaylist,
   getPlaylist,
+  importPlaylist,
   isTauri,
   listPlaylists,
   movePlaylistTracks,
@@ -218,6 +220,47 @@ export function usePlaylists(reportError: ErrorReporter, notify: (message: strin
     }
   };
 
+  /** Creates a playlist from an M3U file and opens it. */
+  const importFile = async () => {
+    if (!isTauri) return;
+    try {
+      const picked = await open({
+        multiple: false,
+        directory: false,
+        title: 'Import a playlist',
+        filters: [{ name: 'M3U playlist', extensions: ['m3u8', 'm3u'] }],
+      });
+      if (typeof picked !== 'string') return;
+      const { playlist, missing } = await importPlaylist(picked);
+      await refreshPlaylists();
+      await openPlaylist(playlist.id);
+      notify(
+        `Imported ${playlist.name}: ${countTracks(playlist.trackCount)}` +
+          (missing > 0 ? `, ${missing} not found` : ''),
+      );
+    } catch (e) {
+      reportError('Could not import the playlist', e);
+    }
+  };
+
+  /** Saves the open playlist as an M3U file. */
+  const exportFile = async () => {
+    if (!isTauri || !activePlaylist) return;
+    try {
+      const file = await save({
+        title: 'Export the playlist',
+        // Without characters that file names cannot have.
+        defaultPath: `${activePlaylist.name.replace(/[\\/:*?"<>|]/g, '-')}.m3u8`,
+        filters: [{ name: 'M3U playlist', extensions: ['m3u8', 'm3u'] }],
+      });
+      if (!file) return;
+      const written = await exportPlaylist(activePlaylist.id, file);
+      notify(`Exported to ${written}`);
+    } catch (e) {
+      reportError('Could not export the playlist', e);
+    }
+  };
+
   return {
     playlists,
     activePlaylistId,
@@ -234,5 +277,7 @@ export function usePlaylists(reportError: ErrorReporter, notify: (message: strin
     remove,
     addFiles,
     addFolder,
+    importFile,
+    exportFile,
   };
 }

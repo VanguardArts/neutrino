@@ -1,3 +1,4 @@
+import type { TagChanges } from './lib/tagChanges';
 import { invoke } from '@tauri-apps/api/core';
 import type {
   EditableTags,
@@ -47,6 +48,28 @@ export async function cachedLibrary(dirs: string[]): Promise<Track[]> {
 /** A thumbnail of a track's embedded cover, as a `data:` URL. */
 export async function trackCover(path: string): Promise<string | null> {
   return invoke<string | null>('track_cover', { path });
+}
+
+/** Changes only the given tags of a file. */
+export async function updateTrackTags(path: string, changes: TagChanges): Promise<void> {
+  return invoke<void>('update_track_tags', { path, changes });
+}
+
+/** Lyrics from an `.lrc` file next to the track, or from its tags. */
+export async function trackLyrics(path: string): Promise<string | null> {
+  return invoke<string | null>('track_lyrics', { path });
+}
+
+/** Creates a playlist from an M3U file. `missing` entries were left out. */
+export async function importPlaylist(
+  file: string,
+): Promise<{ playlist: PlaylistInfo; missing: number }> {
+  return invoke('playlist_import', { file });
+}
+
+/** Writes a playlist to an M3U file. Resolves to the path written. */
+export async function exportPlaylist(id: string, file: string): Promise<string> {
+  return invoke<string>('playlist_export', { id, file });
 }
 
 /** Reads several tracks, in order, leaving out files that no longer exist. */

@@ -15,7 +15,8 @@ tauri.ts     ───────────┘               ├─ audio.rs 
                                         ├─ spectrum.rs FFT tap for the visualizer
                                         ├─ eq.rs      10-band biquad EQ
                                         ├─ library.rs saved index, thumbnails
-                                        ├─ metadata.rs lofty tags, art
+                                        ├─ m3u.rs     playlist files
+                                        ├─ metadata.rs lofty tags, art, lyrics
                                         ├─ store.rs   SQLite key-value store
                                         ├─ playlist.rs playlists in the store
                                         └─ media.rs   MPRIS / SMTC / Now Playing

@@ -1,5 +1,6 @@
 import { Button } from '../ui/button';
 import { Slider } from '../ui/slider';
+import { SleepButton, type SleepButtonProps } from './SleepButton';
 import { formatTime } from '../lib/format';
 import type { PlaybackMode, PlayerState, Track } from '../types';
 import {
@@ -39,6 +40,7 @@ interface TransportProps {
   onSeek: (secs: number) => void;
   onCycleMode: () => void;
   onOpenEq: () => void;
+  sleep: SleepButtonProps;
   queueOpen: boolean;
   onToggleQueue: () => void;
   onPrev: () => void;
@@ -93,6 +95,7 @@ export function Transport(props: TransportProps) {
           >
             <EqualizerIcon size={17} />
           </Button>
+          <SleepButton {...props.sleep} />
         </div>
 
         {/* transport */}

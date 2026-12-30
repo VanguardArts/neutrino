@@ -11,6 +11,7 @@ mod decoder;
 mod eq;
 mod error;
 mod library;
+mod m3u;
 mod media;
 mod metadata;
 mod paths;
@@ -18,6 +19,7 @@ mod playlist;
 mod safe_write;
 mod spectrum;
 mod store;
+mod textfile;
 
 use std::sync::Mutex;
 
@@ -59,6 +61,8 @@ fn with_commands<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builde
         commands::read_tracks,
         commands::track_metadata,
         commands::write_track_metadata,
+        commands::update_track_tags,
+        commands::track_lyrics,
         commands::take_opened_files,
         commands::play,
         commands::pause,
@@ -83,6 +87,8 @@ fn with_commands<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builde
         commands::playlist_rename,
         commands::playlist_get,
         commands::playlist_move_tracks,
+        commands::playlist_import,
+        commands::playlist_export,
         commands::playlist_add_tracks,
         commands::playlist_remove_tracks,
         commands::show_in_file_manager,

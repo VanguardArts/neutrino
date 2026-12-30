@@ -12,18 +12,27 @@ import { useVirtualRows } from '../hooks/useVirtualRows';
 import { formatTime } from '../lib/format';
 import type { Playlist, Track } from '../types';
 import type { TrackMenuRequest } from './TrackMenu';
-import { FolderPlusIcon, ListMusicIcon, MusicNoteIcon, PlusIcon, SortIcon } from '../icons';
+import {
+  ExportIcon,
+  FolderPlusIcon,
+  ListMusicIcon,
+  MusicNoteIcon,
+  PlusIcon,
+  SortIcon,
+} from '../icons';
 
 /** The bar above an open playlist. */
 export function PlaylistHeader({
   playlist,
   onAddFiles,
   onAddFolder,
+  onExport,
   onClose,
 }: {
   playlist: Playlist;
   onAddFiles: () => void;
   onAddFolder: () => void;
+  onExport: () => void;
   onClose: () => void;
 }) {
   return (
@@ -37,6 +46,15 @@ export function PlaylistHeader({
         </Button>
         <Button size="sm" variant="secondary" onClick={onAddFolder}>
           <FolderPlusIcon size={14} /> Add folder
+        </Button>
+        <Button
+          size="sm"
+          variant="ghost"
+          onClick={onExport}
+          aria-label="Export playlist"
+          title="Export as M3U"
+        >
+          <ExportIcon size={14} />
         </Button>
         <Button size="sm" variant="ghost" onClick={onClose}>
           Back to library

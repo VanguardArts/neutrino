@@ -27,7 +27,13 @@ interface RightPanelProps {
   split: number;
   onSplit: (split: number) => void;
   onClosePane: (id: PaneId) => void;
-  nowPlaying: { track: Track | null; artwork: string | null; isPlaying: boolean };
+  nowPlaying: {
+    track: Track | null;
+    artwork: string | null;
+    isPlaying: boolean;
+    positionSecs: number;
+    onSeek: (secs: number) => void;
+  };
   tab: DetailsTab;
   onTab: (tab: DetailsTab) => void;
   queue: QueueListProps;
