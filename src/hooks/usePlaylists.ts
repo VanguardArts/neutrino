@@ -3,6 +3,7 @@ import { open } from '@tauri-apps/plugin-dialog';
 import type { Playlist, PlaylistInfo } from '../types';
 import { AUDIO_EXTENSIONS } from '../lib/constants';
 import { addedMessage, countTracks } from '../lib/drag';
+import { moveTracks } from '../lib/tracks';
 import {
   addPlaylistTracks,
   createPlaylist,
@@ -10,6 +11,7 @@ import {
   getPlaylist,
   isTauri,
   listPlaylists,
+  movePlaylistTracks,
   removePlaylistTracks,
   renamePlaylist,
   scanFolder,
@@ -137,6 +139,26 @@ export function usePlaylists(reportError: ErrorReporter, notify: (message: strin
     await refreshPlaylists();
   };
 
+  /** Moves tracks of the open playlist to before row `index`. */
+  const reorder = async (paths: string[], index: number) => {
+    if (!activePlaylist) return;
+    const { id, tracks } = activePlaylist;
+    const { list, moved, before } = moveTracks(tracks, new Set(paths), index);
+    if (list.every((t, i) => t === tracks[i])) return;
+    // Shown at once, so the row does not jump back while it is saved.
+    setActivePlaylist((open) => (open?.id === id ? { ...open, tracks: list } : open));
+    try {
+      await movePlaylistTracks(
+        id,
+        moved.map((t) => t.path),
+        before?.path ?? null,
+      );
+    } catch (e) {
+      reportError('Could not reorder the playlist', e);
+      await reloadOpenPlaylist();
+    }
+  };
+
   const rename = async (id: string, name: string) => {
     try {
       await renamePlaylist(id, name);
@@ -207,6 +229,7 @@ export function usePlaylists(reportError: ErrorReporter, notify: (message: strin
     createWithTracks,
     addTracksTo,
     removeTracks,
+    reorder,
     rename,
     remove,
     addFiles,

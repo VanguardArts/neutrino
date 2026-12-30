@@ -40,20 +40,30 @@ export function addedMessage(playlist: string, requested: number, added: number)
 }
 
 /** Where a drag can be dropped. */
-export type DropTarget = { kind: 'playlist'; id: string } | { kind: 'new' };
+export type DropTarget =
+  | { kind: 'playlist'; id: string }
+  | { kind: 'new' }
+  /** Between two rows of the open playlist: before the row `index`. */
+  | { kind: 'row'; index: number };
 
 const NEW_TARGET = 'new';
 const PLAYLIST_PREFIX = 'playlist:';
+const ROW_PREFIX = 'row:';
 
 /** Encodes a target for a `data-drop-target` attribute. */
 export function encodeDropTarget(target: DropTarget): string {
-  return target.kind === 'new' ? NEW_TARGET : `${PLAYLIST_PREFIX}${target.id}`;
+  if (target.kind === 'new') return NEW_TARGET;
+  if (target.kind === 'row') return `${ROW_PREFIX}${target.index}`;
+  return `${PLAYLIST_PREFIX}${target.id}`;
 }
 
 export function parseDropTarget(value: string | null | undefined): DropTarget | null {
   if (value === NEW_TARGET) return { kind: 'new' };
   if (value?.startsWith(PLAYLIST_PREFIX) && value.length > PLAYLIST_PREFIX.length) {
     return { kind: 'playlist', id: value.slice(PLAYLIST_PREFIX.length) };
+  }
+  if (value && /^row:\d+$/.test(value)) {
+    return { kind: 'row', index: Number(value.slice(ROW_PREFIX.length)) };
   }
   return null;
 }

@@ -9,7 +9,7 @@ const base: PlayerState = {
   paused: false,
   playing: true,
   volume: 0.5,
-  queueDepth: 1,
+  sourceId: 1,
 };
 
 describe('samePlayerState', () => {
@@ -24,7 +24,7 @@ describe('samePlayerState', () => {
       paused: true,
       playing: false,
       volume: 0.6,
-      queueDepth: 0,
+      sourceId: 2,
     })) {
       expect(samePlayerState(base, { ...base, [k]: v })).toBe(false);
     }

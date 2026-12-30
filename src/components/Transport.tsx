@@ -6,6 +6,7 @@ import {
   EqualizerIcon,
   PauseIcon,
   PlayIcon,
+  QueueIcon,
   RepeatIcon,
   RepeatOneIcon,
   ShuffleIcon,
@@ -38,6 +39,8 @@ interface TransportProps {
   onSeek: (secs: number) => void;
   onCycleMode: () => void;
   onOpenEq: () => void;
+  queueOpen: boolean;
+  onToggleQueue: () => void;
   onPrev: () => void;
   onTogglePlay: () => void;
   onNext: () => void;
@@ -71,7 +74,7 @@ export function Transport(props: TransportProps) {
 
       <div className="flex items-center justify-between">
         {/* mode + EQ */}
-        <div className="flex w-40 items-center gap-2">
+        <div className="flex w-48 items-center gap-2">
           <Button
             variant={mode !== 'normal' ? 'secondary' : 'ghost'}
             size="icon"
@@ -119,7 +122,17 @@ export function Transport(props: TransportProps) {
         </div>
 
         {/* volume */}
-        <div className="flex w-40 items-center justify-end gap-2">
+        <div className="flex w-48 items-center justify-end gap-2">
+          <Button
+            variant={props.queueOpen ? 'secondary' : 'ghost'}
+            size="icon"
+            onClick={props.onToggleQueue}
+            title="Queue"
+            aria-label="Queue"
+            aria-pressed={props.queueOpen}
+          >
+            <QueueIcon size={17} />
+          </Button>
           <button
             onClick={props.onToggleMute}
             aria-pressed={player.volume === 0}

@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { open } from '@tauri-apps/plugin-dialog';
 import type { Track } from '../types';
-import { filterTracks, mergeTracks, sortTracks } from '../lib/tracks';
+import { mergeTracks } from '../lib/tracks';
 import { isTauri, readTrack, scanFolder } from '../tauri';
 import type { ErrorReporter } from './usePlayback';
 
@@ -106,7 +106,7 @@ export function useLibrary(reportError: ErrorReporter) {
     async (path: string) => {
       try {
         const updated = await readTrack(path);
-        setTracks(sortTracks(tracksRef.current.map((t) => (t.path === path ? updated : t))));
+        setTracks(tracksRef.current.map((t) => (t.path === path ? updated : t)));
       } catch (e) {
         reportError('Could not re-read the edited tags', e);
       }
@@ -114,11 +114,8 @@ export function useLibrary(reportError: ErrorReporter) {
     [reportError, setTracks],
   );
 
-  const visible = useMemo(() => filterTracks(tracks, search), [tracks, search]);
-
   return {
     tracks,
-    visible,
     folders,
     setFolders,
     activeFolder,

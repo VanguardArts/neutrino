@@ -6,6 +6,30 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+- **Sorting.** Click Title, Artist, Album, or Time above the track list to sort
+  by it, and again to reverse. The choice is remembered.
+- **Play queue.** Right-click tracks for "Play next" and "Add to queue". The
+  queue button at the bottom right shows what is coming up.
+- **Reorder playlists** by dragging tracks, or with Alt+Up/Down.
+- **Pick up where you left off.** Neutrino reopens with the last track, position,
+  and queue, paused.
+- The arrow keys move through the track list (hold Shift to select a range).
+
+### Changed
+- **Albums play in order.** The library is grouped by album artist and album,
+  in disc and track order, instead of alphabetically by title.
+- **Shuffle plays every track once** before repeating any, and Previous returns
+  to the track you just heard.
+- Tracks load in the background, so the window no longer freezes while a large
+  file opens.
+- Long lists only draw the rows in view.
+- A track that cannot be read is skipped instead of stopping playback.
+
+### Fixed
+- Changing the shuffle or repeat mode now applies to the very next track.
+- The highlighted section title in the sidebar shows the accent color again.
+
 ## [0.5.0] — 2026-12-16
 
 ### Added

@@ -9,6 +9,6 @@ export function samePlayerState(a: PlayerState, b: PlayerState): boolean {
     a.paused === b.paused &&
     a.playing === b.playing &&
     a.volume === b.volume &&
-    a.queueDepth === b.queueDepth
+    a.sourceId === b.sourceId
   );
 }

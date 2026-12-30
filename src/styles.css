@@ -133,13 +133,16 @@
   }
 }
 
-/* Small uppercase mono label for instrument-style captions. */
-.caption {
-  font-family: var(--font-mono);
-  font-size: 0.6875rem;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: var(--muted-foreground);
+/* Small uppercase mono label for instrument-style captions. In a layer, so that
+   color utilities can override it. */
+@layer components {
+  .caption {
+    font-family: var(--font-mono);
+    font-size: 0.6875rem;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--muted-foreground);
+  }
 }
 
 /* Hover/press feedback without shifting layout. */

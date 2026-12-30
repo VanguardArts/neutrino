@@ -15,7 +15,7 @@ branch are listed at the end.
 | Q2 | `cargo audit` + `npm audit --omit=dev` (or `cargo deny`) in CI | Catch vulnerable dependencies. | S | Low. Can be noisy, so start non-blocking. |
 | Q3 | Debounce `storeSet` in `usePersistedSettings` (about 300 ms) | Dragging the EQ or pre-amp sliders writes to SQLite on every input event. | S | Low |
 | Q4 | Reset the analyzer's sample rate on gapless transitions (M7) | The visualizer is mis-scaled after a sample-rate change. | S | Low. Needs a hook in `state()` or a per-source rate in the tap. |
-| Q5 | Trim consumed entries from `Player::queue` (M12) | Unbounded growth during long sessions. | S | Low. The index maths must stay consistent. |
+| Q5 **[done]** | Trim consumed entries from `Player::queue` (M12) | Unbounded growth during long sessions. | S | Low. The index maths must stay consistent. |
 | Q6 | WavPack below 16 bits: scale up (L2) | 8-bit files play very quietly. | S | Low |
 | Q7 | Focus trap and focus restore for modals; suppress the global Space shortcut while a modal is open | Accessibility, and avoids surprise pauses. | S | Low |
 | Q8 | Add a `PRAGMA journal_mode=WAL` and `busy_timeout` to the store | Robustness against corruption on crash. | S | Low. Creates `-wal`/`-shm` files next to the DB. |
@@ -25,11 +25,11 @@ branch are listed at the end.
 
 | # | What | Why | Scope | Risk |
 |---|------|-----|-------|------|
-| R1 | **Move decoding off the player lock and off the main thread.** Make `play`/`enqueue_next` `async`, build the source on a blocking thread, then lock only to swap it in. Add a "load generation" token so a slow, stale load cannot replace a newer one. | Removes the remaining UI freezes (H1). This is the biggest perceived-quality win. | M | Medium. Ordering of rapid next/prev clicks has to be designed (latest-wins token). |
+| R1 **[done]** | **Move decoding off the player lock and off the main thread.** Make `play`/`enqueue_next` `async`, build the source on a blocking thread, then lock only to swap it in. Add a "load generation" token so a slow, stale load cannot replace a newer one. | Removes the remaining UI freezes (H1). This is the biggest perceived-quality win. | M | Medium. Ordering of rapid next/prev clicks has to be designed (latest-wins token). |
 | R2 | **Streaming decoders for Opus, WavPack, and APE** (implement `Source` over the packet readers instead of `decode_all`) | Memory (H2) and time-to-first-sound. | L | Medium. Seek support per format; `ape-decoder` and `wavicle` may need frame-level APIs. |
 | R3 | **Persistent library index**: store scanned tracks (path, mtime, size, tags) in SQLite and rescan incrementally | Instant startup for large libraries. Unlocks sorting by album or year and smart playlists. | L | Medium. Schema migrations must start now (`PRAGMA user_version`). |
 | R4 | **Playback state machine in Rust**: move queue, mode, and next/prev planning into the backend and push state changes as events instead of 500 ms polling | Fixes the races (M8). OS media keys work with the window hidden. Removes the ref-mirroring pattern. | XL | High. Touches gapless, media keys, and UI. Needs a design review. *Design decision required.* |
-| R5 | **Virtualized track list** (`@tanstack/react-virtual` or a small custom one) | Large libraries (10k+) render in constant time. | M | Low–Medium. Keyboard selection and scroll-into-view need care. |
+| R5 **[done]** | **Virtualized track list** (`@tanstack/react-virtual` or a small custom one) | Large libraries (10k+) render in constant time. | M | Low–Medium. Keyboard selection and scroll-into-view need care. |
 | R6 | **EQ headroom / pre-amp and EQ-aware visualizer tap** (M10), plus a lock-free gains hand-off (M11) | Clipping at +12 dB; real-time safety. | M | Medium. Changes the sound, so it needs a user-facing setting. *Design decision required.* |
 | R7 **[done]** | **Atomic tag writes**: write to a temp copy, fsync, rename; refuse or defer while the file is playing (M9) | Data safety. | M | Medium. Cross-device temp dirs, Windows rename semantics. |
 | R8 | **Audio-thread error channel**: surface "file disappeared / decode failed mid-stream" as an event and toast | No silent track truncation. | M | Low–Medium |

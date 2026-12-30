@@ -273,3 +273,25 @@ export function InfoIcon(props: IconProps) {
     </svg>
   );
 }
+
+/** A list with a play marker, for the play queue. */
+export function QueueIcon(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <path d="M3 5h18" />
+      <path d="M3 10h18" />
+      <path d="M12 15h9" />
+      <path d="M12 20h9" />
+      <path d="m3 14 5 3.5L3 21z" />
+    </svg>
+  );
+}
+
+/** Points up, or down when rotated, for the sorted column. */
+export function SortIcon(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <path d="m6 15 6-6 6 6" />
+    </svg>
+  );
+}

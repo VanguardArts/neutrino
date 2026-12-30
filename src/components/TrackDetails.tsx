@@ -4,49 +4,31 @@ import { countTracks } from '../lib/drag';
 import { formatBitrate, formatBytes, formatRate, formatTime } from '../lib/format';
 import { useTrackDetails } from '../hooks/useTrackDetails';
 import type { Track, TrackMetadata } from '../types';
-import { InfoIcon, MusicNoteIcon, PlayIcon, TagIcon, XIcon } from '../icons';
+import { InfoIcon, MusicNoteIcon, PlayIcon, TagIcon } from '../icons';
 
 interface TrackDetailsProps {
   /** The selected tracks, in list order. */
   tracks: Track[];
   onPlay: (track: Track) => void;
   onEditTags: (track: Track) => void;
-  onClose: () => void;
 }
 
 /** What is selected in the track list. Never affects playback by itself. */
-export function TrackDetails({ tracks, onPlay, onEditTags, onClose }: TrackDetailsProps) {
-  return (
-    <section aria-label="Track details" className="flex h-full flex-col">
-      <div className="flex shrink-0 items-center gap-2 px-4 pb-1 pt-2">
-        <div className="caption flex-1">Selected track</div>
-        <button
-          onClick={onClose}
-          className="rounded p-1 text-muted-foreground hover:text-foreground"
-          aria-label="Hide track details"
-          title="Hide track details"
-        >
-          <XIcon size={14} />
-        </button>
-      </div>
-      <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-3">
-        {tracks.length === 1 ? (
-          <OneTrack track={tracks[0]} onPlay={onPlay} onEditTags={onEditTags} />
-        ) : tracks.length > 1 ? (
-          <Empty
-            className="p-2"
-            title={`${countTracks(tracks.length)} selected`}
-            description={`Total ${formatTime(tracks.reduce((sum, t) => sum + t.durationSecs, 0))}`}
-          />
-        ) : (
-          <Empty
-            className="p-2"
-            icon={<InfoIcon size={22} />}
-            description="Select a track to see its details."
-          />
-        )}
-      </div>
-    </section>
+export function TrackDetails({ tracks, onPlay, onEditTags }: TrackDetailsProps) {
+  return tracks.length === 1 ? (
+    <OneTrack track={tracks[0]} onPlay={onPlay} onEditTags={onEditTags} />
+  ) : tracks.length > 1 ? (
+    <Empty
+      className="p-2"
+      title={`${countTracks(tracks.length)} selected`}
+      description={`Total ${formatTime(tracks.reduce((sum, t) => sum + t.durationSecs, 0))}`}
+    />
+  ) : (
+    <Empty
+      className="p-2"
+      icon={<InfoIcon size={22} />}
+      description="Select a track to see its details."
+    />
   );
 }
 

@@ -6,13 +6,13 @@
 //! Commands that do file I/O (scanning, tag reading/writing, artwork, playlist
 //! resolution) are `async` and run their work on the blocking thread pool:
 //! Tauri executes *synchronous* commands on the main thread, where a slow
-//! scan would freeze the window. Playback commands stay synchronous for now —
-//! they serialize on the player lock, and moving decoding off that lock needs
-//! a cancellation design (see `docs/ROADMAP.md`, R1).
+//! scan would freeze the window. The same goes for opening a file to play it;
+//! the remaining playback commands only take the player lock briefly.
 //!
 //! Every path received from the webview goes through [`crate::paths`] first.
 
 use std::sync::Mutex;
+use std::time::Duration;
 
 use tauri::{AppHandle, Manager, State};
 
@@ -109,6 +109,19 @@ pub async fn read_track(path: String) -> CmdResult<Track> {
     .await
 }
 
+/// Reads several tracks, in order. Files that no longer exist are left out.
+#[tauri::command]
+pub async fn read_tracks(paths: Vec<String>) -> CmdResult<Vec<Track>> {
+    blocking(move || {
+        Ok(paths
+            .iter()
+            .filter_map(|p| resolve_audio_file(p).ok())
+            .map(|p| crate::metadata::read_track(&p))
+            .collect())
+    })
+    .await
+}
+
 #[tauri::command]
 pub async fn track_metadata(path: String) -> CmdResult<TrackMetadata> {
     blocking(move || {
@@ -156,12 +169,46 @@ pub fn take_opened_files(state: State<'_, PendingFiles>) -> CmdResult<Vec<String
 
 // ---- playback ---------------------------------------------------------------
 
+// Opening a file can take a while (Opus, WavPack, and APE are decoded whole), so
+// it runs on the blocking pool without holding the player lock. `request` numbers
+// come from the UI and increase; an older request never replaces a newer one.
+
+/// Plays a file, optionally from a position or paused there. Resolves to the id
+/// of the new source, or `null` when a newer request took over.
 #[tauri::command]
-pub fn play(player: State<'_, Mutex<Player>>, path: String) -> CmdResult<()> {
-    resolve_audio_file(&path)?;
-    lock_player(&player)?
-        .play(&path)
-        .map_err(|e| classify(&path, e, decode_err))
+pub async fn play<R: tauri::Runtime>(
+    app: AppHandle<R>,
+    path: String,
+    request: u64,
+    start_secs: Option<f64>,
+    paused: Option<bool>,
+) -> CmdResult<Option<u64>> {
+    let start = start_position(start_secs)?;
+    blocking(move || {
+        let player = app.state::<Mutex<Player>>();
+        let Some(loader) = lock_player(&player)?.begin_play(request) else {
+            return Ok(None);
+        };
+        let loaded = resolve_audio_file(&path).and_then(|_| {
+            loader
+                .load(&path)
+                .map_err(|e| classify(&path, e, decode_err))
+        });
+        let mut player = lock_player(&player)?;
+        match loaded {
+            Ok(loaded) => Ok(player.finish_play(request, loaded, start, paused.unwrap_or(false))),
+            Err(e) if player.play_is_current(request) => Err(e),
+            Err(_) => Ok(None),
+        }
+    })
+    .await
+}
+
+fn start_position(secs: Option<f64>) -> CmdResult<Duration> {
+    let secs = secs.unwrap_or(0.0);
+    require_finite("start position", secs)?;
+    Duration::try_from_secs_f64(secs.max(0.0))
+        .map_err(|e| AppError::invalid(format!("start position: {e}")))
 }
 
 #[tauri::command]
@@ -170,12 +217,40 @@ pub fn pause(player: State<'_, Mutex<Player>>) -> CmdResult<()> {
     Ok(())
 }
 
+/// Makes `path` (or nothing) follow the source `after` without a gap, replacing
+/// what was queued there. Resolves to the id of the queued source, or `null`
+/// when nothing was queued.
 #[tauri::command]
-pub fn enqueue_next(player: State<'_, Mutex<Player>>, path: String) -> CmdResult<()> {
-    resolve_audio_file(&path)?;
-    lock_player(&player)?
-        .enqueue_next(&path)
-        .map_err(|e| classify(&path, e, decode_err))
+pub async fn enqueue_next<R: tauri::Runtime>(
+    app: AppHandle<R>,
+    path: Option<String>,
+    after: u64,
+    request: u64,
+) -> CmdResult<Option<u64>> {
+    blocking(move || {
+        let player = app.state::<Mutex<Player>>();
+        let Some(loader) = lock_player(&player)?.begin_next(request) else {
+            return Ok(None);
+        };
+        let loaded = path
+            .map(|path| {
+                resolve_audio_file(&path)?;
+                loader
+                    .load(&path)
+                    .map_err(|e| classify(&path, e, decode_err))
+            })
+            .transpose();
+        let mut player = lock_player(&player)?;
+        match loaded {
+            Ok(next) => Ok(player.finish_next(request, after, next)),
+            Err(e) => {
+                // Whatever was queued before is not wanted any more either.
+                player.finish_next(request, after, None);
+                Err(e)
+            }
+        }
+    })
+    .await
 }
 
 #[tauri::command]
@@ -185,8 +260,8 @@ pub fn resume(player: State<'_, Mutex<Player>>) -> CmdResult<()> {
 }
 
 #[tauri::command]
-pub fn stop(player: State<'_, Mutex<Player>>) -> CmdResult<()> {
-    lock_player(&player)?.stop();
+pub fn stop(player: State<'_, Mutex<Player>>, request: u64) -> CmdResult<()> {
+    lock_player(&player)?.stop(request);
     Ok(())
 }
 
@@ -328,17 +403,19 @@ pub async fn playlist_get<R: tauri::Runtime>(app: AppHandle<R>, id: String) -> C
     blocking(move || crate::playlist::get(&app.state::<StoreState>(), &id)).await
 }
 
+/// Moves entries before `before` (or to the end), within the stored list.
 #[tauri::command]
-pub fn playlist_set_tracks(
+pub fn playlist_move_tracks(
     store: State<'_, StoreState>,
     id: String,
     paths: Vec<String>,
-) -> CmdResult<PlaylistInfo> {
-    crate::playlist::set_tracks(&store, &id, paths)
+    before: Option<String>,
+) -> CmdResult<()> {
+    crate::playlist::move_tracks(&store, &id, &paths, before.as_deref())
 }
 
-/// Appends to the stored list (deduped). Prefer this over `playlist_set_tracks`
-/// for "add", so entries whose files are temporarily missing are kept.
+/// Appends to the stored list (deduped). The UI never sends a whole list
+/// back, because entries whose files are temporarily missing are hidden from it.
 #[tauri::command]
 pub fn playlist_add_tracks(
     store: State<'_, StoreState>,

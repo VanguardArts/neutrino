@@ -57,3 +57,12 @@ describe('addedMessage', () => {
     expect(addedMessage('Mix', 3, 0)).toBe('All 3 tracks are already in Mix');
   });
 });
+
+describe('row targets', () => {
+  it('round-trip, and reject anything else', () => {
+    expect(encodeDropTarget({ kind: 'row', index: 12 })).toBe('row:12');
+    expect(parseDropTarget('row:12')).toEqual({ kind: 'row', index: 12 });
+    expect(parseDropTarget('row:')).toBeNull();
+    expect(parseDropTarget('row:-1')).toBeNull();
+  });
+});

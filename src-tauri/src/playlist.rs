@@ -114,21 +114,42 @@ pub fn rename(store: &StoreState, id: &str, name: &str) -> Result<(), AppError> 
     write_data(store, id, &data)
 }
 
-/// Replaces a playlist's ordered track list (used for add/remove/reorder).
-pub fn set_tracks(
+/// Moves `paths`, in the order given, to just before the entry `before`, or to
+/// the end. Works on the **stored** list, so entries whose files are temporarily
+/// missing keep their place.
+pub fn move_tracks(
     store: &StoreState,
     id: &str,
-    paths: Vec<String>,
-) -> Result<PlaylistInfo, AppError> {
+    paths: &[String],
+    before: Option<&str>,
+) -> Result<(), AppError> {
     let mut data = read_data(store, id)?.ok_or_else(not_found)?;
-    data.paths = paths;
-    let count = data.paths.len();
-    write_data(store, id, &data)?;
-    Ok(PlaylistInfo {
-        id: id.to_string(),
-        name: data.name,
-        track_count: count,
-    })
+    let stored: std::collections::HashSet<&String> = data.paths.iter().collect();
+    let moving: Vec<String> = paths
+        .iter()
+        .filter(|p| stored.contains(p))
+        .cloned()
+        .collect();
+    let moved: std::collections::HashSet<&String> = moving.iter().collect();
+    if before.is_some_and(|b| moved.iter().any(|m| *m == b)) {
+        return Err(AppError::invalid("cannot move a track before itself"));
+    }
+    let mut rest: Vec<String> = data
+        .paths
+        .iter()
+        .filter(|p| !moved.contains(p))
+        .cloned()
+        .collect();
+    let at = match before {
+        Some(b) => rest
+            .iter()
+            .position(|p| p == b)
+            .ok_or_else(|| AppError::invalid("that track is not in the playlist"))?,
+        None => rest.len(),
+    };
+    rest.splice(at..at, moving);
+    data.paths = rest;
+    write_data(store, id, &data)
 }
 
 /// Appends `paths` to the playlist's **stored** list, skipping paths that are
@@ -242,7 +263,7 @@ mod tests {
             .to_string_lossy()
             .into_owned();
 
-        set_tracks(&s, &pl.id, vec![missing.clone()]).unwrap();
+        add_tracks(&s, &pl.id, vec![missing.clone()]).unwrap();
         let info = add_tracks(
             &s,
             &pl.id,
@@ -277,7 +298,7 @@ mod tests {
         let all: Vec<String> = ["/gone/1.mp3", "/gone/2.mp3", "/gone/3.mp3"]
             .map(String::from)
             .to_vec();
-        set_tracks(&s, &pl.id, all.clone()).unwrap();
+        add_tracks(&s, &pl.id, all.clone()).unwrap();
         // None of these files exist, so `get` would show an empty playlist.
         let info = remove_tracks(&s, &pl.id, &[all[1].clone(), "/not/in/it.mp3".into()]).unwrap();
         assert_eq!((info.track_count, info.name.as_str()), (2, "Mix"));
@@ -290,12 +311,35 @@ mod tests {
     }
 
     #[test]
+    fn move_reorders_the_stored_list() {
+        let t = TempDir::new("pl-move");
+        let s = store(&t);
+        let pl = create(&s, "Mix").unwrap();
+        let all: Vec<String> = ["a", "b", "c", "d"].map(String::from).to_vec();
+        add_tracks(&s, &pl.id, all.clone()).unwrap();
+        let order = || read_data(&s, &pl.id).unwrap().unwrap().paths.concat();
+        let mv = |paths: &[&str], before| {
+            let paths: Vec<String> = paths.iter().map(|p| p.to_string()).collect();
+            move_tracks(&s, &pl.id, &paths, before)
+        };
+        mv(&["d"], Some("b")).unwrap();
+        assert_eq!(order(), "adbc");
+        mv(&["a", "b"], None).unwrap();
+        assert_eq!(order(), "dcab");
+        // Unknown tracks are ignored, and a bad target changes nothing.
+        mv(&["zzz"], Some("c")).unwrap();
+        assert!(mv(&["d"], Some("zzz")).is_err());
+        assert!(mv(&["d"], Some("d")).is_err());
+        assert_eq!(order(), "dcab");
+    }
+
+    #[test]
     fn unknown_playlist_is_not_found() {
         let t = TempDir::new("pl-nf");
         let s = store(&t);
         assert_eq!(get(&s, "x").unwrap_err().kind, ErrorKind::NotFound);
         assert_eq!(
-            set_tracks(&s, "x", vec![]).unwrap_err().kind,
+            move_tracks(&s, "x", &[], None).unwrap_err().kind,
             ErrorKind::NotFound
         );
         assert_eq!(

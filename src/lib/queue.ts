@@ -1,55 +1,228 @@
-import type { PlaybackMode } from '../types';
+import type { PlaybackMode, Track } from '../types';
 
 /** Returns a float in [0, 1). Injected so the ordering logic is testable. */
 export type Rng = () => number;
 
-/** A random index in [0, len) different from `cur` (requires len > 1). */
-function randomOther(len: number, cur: number, rng: Rng): number {
-  let r = cur;
-  while (r === cur) r = Math.floor(rng() * len);
-  return r;
+/**
+ * What plays now and next. All functions here return a new queue.
+ *
+ * Playback walks through `list` in `order`. Tracks queued by hand (`upNext`)
+ * are played first, without moving the place in the list.
+ */
+export interface PlayQueue {
+  readonly mode: PlaybackMode;
+  /** The list playback was started from. */
+  readonly list: readonly Track[];
+  /**
+   * Indices into `list`, in play order. With shuffle, every track comes once
+   * before any repeats; another round is added before the last one runs out.
+   */
+  readonly order: readonly number[];
+  /** Position in `order` (-1 before the first track). */
+  readonly pos: number;
+  /** Set while a track from `upNext` plays. */
+  readonly manual: Track | null;
+  /** Tracks queued by hand. */
+  readonly upNext: readonly Track[];
+}
+
+export const EMPTY_QUEUE: PlayQueue = {
+  mode: 'normal',
+  list: [],
+  order: [],
+  pos: -1,
+  manual: null,
+  upNext: [],
+};
+
+function shuffled(indices: number[], rng: Rng): number[] {
+  const a = [...indices];
+  for (let i = a.length - 1; i > 0; i--) {
+    const j = Math.floor(rng() * (i + 1));
+    [a[i], a[j]] = [a[j], a[i]];
+  }
+  return a;
+}
+
+const range = (n: number) => Array.from({ length: n }, (_, i) => i);
+
+/** Shuffle never runs out: adds a round when the last track is reached. */
+function withLookahead(q: PlayQueue, rng: Rng): PlayQueue {
+  const n = q.list.length;
+  if (q.mode !== 'shuffle' || n < 2 || q.pos < q.order.length - 1) return q;
+  const round = shuffled(range(n), rng);
+  // Not the same track twice in a row.
+  if (round[0] === q.order[q.pos]) [round[0], round[n - 1]] = [round[n - 1], round[0]];
+  // Older rounds are only needed for Previous; keep one.
+  const drop = Math.max(0, q.order.length - n);
+  return { ...q, order: [...q.order.slice(drop), ...round], pos: q.pos - drop };
+}
+
+/** Rebuilds the play order for `mode`, staying on list index `at` (-1: none). */
+function reorder(q: PlayQueue, mode: PlaybackMode, at: number, rng: Rng): PlayQueue {
+  const all = range(q.list.length);
+  if (mode !== 'shuffle') return { ...q, mode, order: all, pos: at };
+  const order =
+    at < 0
+      ? shuffled(all, rng)
+      : [
+          at,
+          ...shuffled(
+            all.filter((i) => i !== at),
+            rng,
+          ),
+        ];
+  return withLookahead({ ...q, mode, order, pos: at < 0 ? -1 : 0 }, rng);
+}
+
+/** The track that is playing, or was last. */
+export function currentTrack(q: PlayQueue): Track | null {
+  return q.manual ?? q.list[q.order[q.pos]] ?? null;
+}
+
+/** Plays `list` from index `i`. Tracks queued by hand stay queued. */
+export function startList(
+  q: PlayQueue,
+  list: readonly Track[],
+  i: number,
+  rng: Rng = Math.random,
+): PlayQueue {
+  return reorder({ ...q, list, manual: null }, q.mode, i, rng);
+}
+
+export function setQueueMode(q: PlayQueue, mode: PlaybackMode, rng: Rng = Math.random): PlayQueue {
+  if (mode === q.mode) return q;
+  // Repeat modes change what happens at the end, not the order.
+  if (mode !== 'shuffle' && q.mode !== 'shuffle') return { ...q, mode };
+  return reorder(q, mode, q.order[q.pos] ?? -1, rng);
 }
 
 /**
- * The track to preroll after `cur` for gapless playback, or `null` at the end
- * of a non-repeating queue.
+ * Moves on to the next track, or returns `null` at the end. `auto` is a track
+ * ending by itself, which repeat-one answers by playing it again; the Next
+ * button moves on.
  */
-export function prerollIndex(
-  len: number,
-  cur: number,
-  mode: PlaybackMode,
-  rng: Rng = Math.random,
-): number | null {
-  if (len === 0 || cur < 0 || cur >= len) return null;
-  if (mode === 'shuffle' && len > 1) return randomOther(len, cur, rng);
-  if (mode === 'repeat-one') return cur;
-  const n = cur + 1;
-  if (n >= len) return mode === 'repeat' ? 0 : null;
-  return n;
+export function advance(q: PlayQueue, auto: boolean, rng: Rng = Math.random): PlayQueue | null {
+  if (auto && q.mode === 'repeat-one' && currentTrack(q)) return q;
+  if (q.upNext.length > 0) return { ...q, manual: q.upNext[0], upNext: q.upNext.slice(1) };
+  if (q.pos + 1 < q.order.length) {
+    return withLookahead({ ...q, manual: null, pos: q.pos + 1 }, rng);
+  }
+  if (q.mode === 'repeat' && q.order.length > 0) return { ...q, manual: null, pos: 0 };
+  return null;
+}
+
+/** Back to the track heard before this one, or `null` with nothing to play. */
+export function retreat(q: PlayQueue): PlayQueue | null {
+  if (q.order.length === 0) return null;
+  if (q.manual && q.pos >= 0) return { ...q, manual: null };
+  if (q.pos > 0) return { ...q, manual: null, pos: q.pos - 1 };
+  // Before the first track: a list wraps around, a shuffle starts over.
+  return { ...q, manual: null, pos: q.mode === 'shuffle' ? 0 : q.order.length - 1 };
 }
 
 /**
- * The track the Next button plays, or `null` when there is nothing to do.
- * Unlike preroll, repeat-one does not pin Next to the current track.
+ * The queue once `track` is heard, having been lined up to follow the current
+ * one. Usually the same as `advance`, unless the queue was edited in the last
+ * moment and the old next track had already begun.
  */
-export function nextIndex(
-  len: number,
-  cur: number,
-  mode: PlaybackMode,
-  rng: Rng = Math.random,
-): number | null {
-  if (len === 0) return null;
-  if (cur < 0) return 0;
-  if (mode === 'shuffle' && len > 1) return randomOther(len, cur, rng);
-  const n = cur + 1;
-  if (n >= len) return mode === 'repeat' ? 0 : null;
-  return n;
+export function settle(q: PlayQueue, track: Track, rng: Rng = Math.random): PlayQueue {
+  const next = advance(q, true, rng);
+  if (next && currentTrack(next)?.path === track.path) return next;
+  if (q.list[q.order[q.pos + 1]]?.path === track.path) {
+    return withLookahead({ ...q, manual: null, pos: q.pos + 1 }, rng);
+  }
+  return { ...q, manual: track };
 }
 
-/** The track the Previous button plays (wraps from the first to the last). */
-export function prevIndex(len: number, cur: number): number | null {
-  if (len === 0) return null;
-  return cur <= 0 ? len - 1 : cur - 1;
+/** Queues tracks right after the current one, ahead of others queued by hand. */
+export function playNext(q: PlayQueue, tracks: readonly Track[]): PlayQueue {
+  return { ...q, upNext: [...tracks, ...q.upNext] };
+}
+
+/** Queues tracks after others queued by hand. */
+export function addToQueue(q: PlayQueue, tracks: readonly Track[]): PlayQueue {
+  return { ...q, upNext: [...q.upNext, ...tracks] };
+}
+
+export function removeQueued(q: PlayQueue, i: number): PlayQueue {
+  return { ...q, upNext: q.upNext.filter((_, k) => k !== i) };
+}
+
+export function clearQueued(q: PlayQueue): PlayQueue {
+  return { ...q, upNext: [] };
+}
+
+/** Plays the `i`-th hand-queued track now. */
+export function jumpToQueued(q: PlayQueue, i: number): PlayQueue {
+  return { ...removeQueued(q, i), manual: q.upNext[i] };
+}
+
+/** Skips ahead to the `i`-th upcoming track of the list (see `upcoming`). */
+export function jumpToUpcoming(q: PlayQueue, i: number, rng: Rng = Math.random): PlayQueue {
+  return withLookahead({ ...q, manual: null, pos: q.pos + 1 + i }, rng);
+}
+
+/** The next tracks of the list, after any queued by hand, and how many there are. */
+export function upcoming(q: PlayQueue, limit: number): { tracks: Track[]; total: number } {
+  const rest = q.order.slice(q.pos + 1, q.pos + 1 + limit);
+  return { tracks: rest.map((i) => q.list[i]), total: q.order.length - q.pos - 1 };
+}
+
+/** A queue as it is saved between runs. */
+export interface SavedQueue {
+  paths: string[];
+  order: number[];
+  pos: number;
+  manual: string | null;
+  upNext: string[];
+}
+
+export function saveQueue(q: PlayQueue): SavedQueue {
+  return {
+    paths: q.list.map((t) => t.path),
+    order: [...q.order],
+    pos: q.pos,
+    manual: q.manual?.path ?? null,
+    upNext: q.upNext.map((t) => t.path),
+  };
+}
+
+/**
+ * Rebuilds a saved queue from the tracks that still exist, or `null` when the
+ * track that was playing is gone or the data is malformed.
+ */
+export function restoreQueue(
+  saved: Partial<SavedQueue> | null,
+  tracks: ReadonlyMap<string, Track>,
+  mode: PlaybackMode,
+  rng: Rng = Math.random,
+): PlayQueue | null {
+  if (!saved || !Array.isArray(saved.paths) || !Array.isArray(saved.order)) return null;
+  const list: Track[] = [];
+  const moved = new Map<number, number>();
+  saved.paths.forEach((path, i) => {
+    const track = tracks.get(path);
+    if (track) moved.set(i, list.push(track) - 1);
+  });
+
+  const order: number[] = [];
+  let pos = -1;
+  saved.order.forEach((old, i) => {
+    const now = moved.get(old);
+    if (now === undefined) return;
+    order.push(now);
+    // A vanished track leaves the place at the one before it.
+    if (i <= (saved.pos ?? -1)) pos = order.length - 1;
+  });
+
+  const manual = (saved.manual && tracks.get(saved.manual)) || null;
+  const wanted = saved.manual ?? saved.paths[saved.order[saved.pos ?? -1]];
+  const upNext = (Array.isArray(saved.upNext) ? saved.upNext : [])
+    .map((p) => tracks.get(p))
+    .filter((t) => t !== undefined);
+  const q = withLookahead({ mode, list, order, pos, manual, upNext }, rng);
+  return wanted !== undefined && currentTrack(q)?.path === wanted ? q : null;
 }
 
 const MODE_ORDER: PlaybackMode[] = ['normal', 'shuffle', 'repeat', 'repeat-one'];

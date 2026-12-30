@@ -39,24 +39,43 @@ export async function takeOpenedFiles(): Promise<string[]> {
   return invoke<string[]>('take_opened_files');
 }
 
-export async function play(path: string): Promise<void> {
-  return invoke<void>('play', { path });
+/** Reads several tracks, in order, leaving out files that no longer exist. */
+export async function readTracks(paths: string[]): Promise<Track[]> {
+  return invoke<Track[]>('read_tracks', { paths });
+}
+
+/**
+ * Plays a file. Resolves to the id of its source, or `null` when a request with
+ * a higher number took over.
+ */
+export async function play(
+  path: string,
+  request: number,
+  startSecs = 0,
+  paused = false,
+): Promise<number | null> {
+  return invoke<number | null>('play', { path, request, startSecs, paused });
 }
 
 export async function pause(): Promise<void> {
   return invoke<void>('pause');
 }
 
-export async function enqueueNext(path: string): Promise<void> {
-  return invoke<void>('enqueue_next', { path });
+/** Makes `path` (or nothing) follow the source `after` without a gap. */
+export async function enqueueNext(
+  path: string | null,
+  after: number,
+  request: number,
+): Promise<number | null> {
+  return invoke<number | null>('enqueue_next', { path, after, request });
 }
 
 export async function resume(): Promise<void> {
   return invoke<void>('resume');
 }
 
-export async function stop(): Promise<void> {
-  return invoke<void>('stop');
+export async function stop(request: number): Promise<void> {
+  return invoke<void>('stop', { request });
 }
 
 export async function seek(secs: number): Promise<void> {
@@ -138,6 +157,11 @@ export async function showInFileManager(paths: string[]): Promise<void> {
   return invoke<void>('show_in_file_manager', { paths });
 }
 
-export async function setPlaylistTracks(id: string, paths: string[]): Promise<PlaylistInfo> {
-  return invoke<PlaylistInfo>('playlist_set_tracks', { id, paths });
+/** Moves tracks to just before the track `before`, or to the end. */
+export async function movePlaylistTracks(
+  id: string,
+  paths: string[],
+  before: string | null,
+): Promise<void> {
+  return invoke<void>('playlist_move_tracks', { id, paths, before });
 }

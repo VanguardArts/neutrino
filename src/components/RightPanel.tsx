@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react';
-import type { KeyboardEvent, PointerEvent } from 'react';
+import type { KeyboardEvent, PointerEvent, ReactNode } from 'react';
 import { cn } from '../lib/utils';
 import { DEFAULT_SPLIT, DIVIDER, splitAt, topHeight } from '../lib/panes';
 import type { PaneId, PaneToggles } from '../lib/panes';
@@ -8,6 +8,15 @@ import type { Track } from '../types';
 import type { VisualizerStyle } from '../Visualizer';
 import { NowPlaying } from './NowPlaying';
 import { TrackDetails } from './TrackDetails';
+import { QueueList, type QueueListProps } from './QueueList';
+import { XIcon } from '../icons';
+
+/** What the lower pane shows. */
+export type DetailsTab = 'track' | 'queue';
+const TABS: { id: DetailsTab; label: string }[] = [
+  { id: 'track', label: 'Selected' },
+  { id: 'queue', label: 'Queue' },
+];
 
 interface RightPanelProps {
   visible: PaneToggles;
@@ -19,6 +28,9 @@ interface RightPanelProps {
   onSplit: (split: number) => void;
   onClosePane: (id: PaneId) => void;
   nowPlaying: { track: Track | null; artwork: string | null; isPlaying: boolean };
+  tab: DetailsTab;
+  onTab: (tab: DetailsTab) => void;
+  queue: QueueListProps;
   /** The selected tracks, in list order. */
   selection: Track[];
   onPlay: (track: Track) => void;
@@ -74,15 +86,59 @@ export function RightPanel(props: RightPanelProps) {
       )}
       {visible.details && (
         <div className="min-h-0 flex-1">
-          <TrackDetails
-            tracks={props.selection}
-            onPlay={props.onPlay}
-            onEditTags={props.onEditTags}
-            onClose={() => onClosePane('details')}
-          />
+          <DetailsPane tab={props.tab} onTab={props.onTab} onClose={() => onClosePane('details')}>
+            {props.tab === 'queue' ? (
+              <QueueList {...props.queue} />
+            ) : (
+              <TrackDetails
+                tracks={props.selection}
+                onPlay={props.onPlay}
+                onEditTags={props.onEditTags}
+              />
+            )}
+          </DetailsPane>
         </div>
       )}
     </aside>
+  );
+}
+
+/** The lower pane: tabs, a close button, and a scrolling body. */
+function DetailsPane({
+  tab,
+  onTab,
+  onClose,
+  children,
+}: {
+  tab: DetailsTab;
+  onTab: (tab: DetailsTab) => void;
+  onClose: () => void;
+  children: ReactNode;
+}) {
+  return (
+    <section aria-label="Track details" className="flex h-full flex-col">
+      <div className="flex shrink-0 items-center gap-4 px-4 pb-1 pt-2">
+        {TABS.map((t) => (
+          <button
+            key={t.id}
+            onClick={() => onTab(t.id)}
+            aria-pressed={tab === t.id}
+            className={cn('caption hover:text-foreground', tab === t.id && 'text-primary')}
+          >
+            {t.label}
+          </button>
+        ))}
+        <button
+          onClick={onClose}
+          className="ml-auto rounded p-1 text-muted-foreground hover:text-foreground"
+          aria-label="Hide track details"
+          title="Hide track details"
+        >
+          <XIcon size={14} />
+        </button>
+      </div>
+      <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-3">{children}</div>
+    </section>
   );
 }
 

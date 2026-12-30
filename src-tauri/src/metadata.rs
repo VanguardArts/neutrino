@@ -28,9 +28,11 @@ pub struct Track {
     pub title: String,
     pub artist: Option<String>,
     pub album: Option<String>,
+    pub album_artist: Option<String>,
     pub genre: Option<String>,
     pub year: Option<u32>,
     pub track_number: Option<u32>,
+    pub disc_number: Option<u32>,
     pub duration_secs: f64,
 }
 
@@ -80,41 +82,36 @@ pub fn read_track(path: &Path) -> Track {
         .map(|s| s.to_string_lossy().into_owned())
         .unwrap_or_else(|| path.to_string_lossy().into_owned());
 
-    let (title, artist, album, genre, year, track_number, duration) =
-        match lofty::read_from_path(path) {
-            Ok(tagged) => {
-                let tag = tagged.primary_tag().or_else(|| tagged.first_tag());
-                let title = tag.and_then(|t| t.title()).map(|s| s.into_owned());
-                let artist = tag.and_then(|t| t.artist()).map(|s| s.into_owned());
-                let album = tag.and_then(|t| t.album()).map(|s| s.into_owned());
-                let genre = tag.and_then(|t| t.genre()).map(|s| s.into_owned());
-                let year = tag.and_then(|t| t.year());
-                let track_number = tag.and_then(|t| t.track());
-                let duration = tagged.properties().duration();
-                (title, artist, album, genre, year, track_number, duration)
-            }
-            Err(_) => (
-                None,
-                None,
-                None,
-                None,
-                None,
-                None,
-                std::time::Duration::ZERO,
-            ),
-        };
-
-    Track {
+    let mut track = Track {
         path: path.to_string_lossy().into_owned(),
         file_name,
-        title: first_string(title.as_deref()).unwrap_or_else(|| fallback_title(path)),
-        artist: first_string(artist.as_deref()),
-        album: first_string(album.as_deref()),
-        genre: first_string(genre.as_deref()),
-        year,
-        track_number,
-        duration_secs: duration.as_secs_f64(),
+        title: fallback_title(path),
+        artist: None,
+        album: None,
+        album_artist: None,
+        genre: None,
+        year: None,
+        track_number: None,
+        disc_number: None,
+        duration_secs: 0.0,
+    };
+    let Ok(tagged) = lofty::read_from_path(path) else {
+        return track;
+    };
+    track.duration_secs = tagged.properties().duration().as_secs_f64();
+    if let Some(tag) = tagged.primary_tag().or_else(|| tagged.first_tag()) {
+        if let Some(title) = first_string(tag.title().as_deref()) {
+            track.title = title;
+        }
+        track.artist = first_string(tag.artist().as_deref());
+        track.album = first_string(tag.album().as_deref());
+        track.album_artist = first_string(tag.get_string(&ItemKey::AlbumArtist));
+        track.genre = first_string(tag.genre().as_deref());
+        track.year = tag.year();
+        track.track_number = tag.track();
+        track.disc_number = tag.disk();
     }
+    track
 }
 
 fn fallback_title(path: &Path) -> String {
