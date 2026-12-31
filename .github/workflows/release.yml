@@ -8,9 +8,37 @@ on:
 permissions:
   contents: write
 
+# Releases are built into a draft and published only when every platform has its
+# installers and a signed entry in latest.json, which the in-app updater reads
+# from releases/latest/download/. Users never see a partial release.
 jobs:
-  publish:
-    name: Publish (${{ matrix.platform }})
+  draft:
+    name: Create draft
+    runs-on: ubuntu-latest
+    outputs:
+      id: ${{ steps.create.outputs.id }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check that the tag matches the app version
+        run: test "v$(jq -r .version src-tauri/tauri.conf.json)" = "$GITHUB_REF_NAME"
+      - name: Create a draft release
+        id: create
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          {
+            awk -v v="$version" '/^## \[/{p=index($0,"["v"]")} p && !/^## \[/ && !/^\[/' CHANGELOG.md
+            cat .github/release-notes.md
+          } > notes.md
+          id=$(jq -n --arg tag "$GITHUB_REF_NAME" --rawfile body notes.md \
+            '{tag_name: $tag, name: "Neutrino \($tag)", body: $body, draft: true}' |
+            gh api "repos/$GITHUB_REPOSITORY/releases" --input - --jq .id)
+          echo "id=$id" >> "$GITHUB_OUTPUT"
+
+  build:
+    name: Build (${{ matrix.platform }})
+    needs: draft
     runs-on: ${{ matrix.platform }}
     strategy:
       fail-fast: false
@@ -58,7 +86,7 @@ jobs:
       - name: Install frontend dependencies
         run: npm ci
 
-      - name: Build and publish release
+      - name: Build and upload installers
         uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -67,19 +95,37 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
+          releaseId: ${{ needs.draft.outputs.id }}
           tagName: ${{ github.ref_name }}
-          # Publishes latest.json, which the in-app updater reads from
-          # releases/latest/download/latest.json.
+          releaseDraft: true
           includeUpdaterJson: true
-          releaseName: 'Neutrino v__VERSION__'
-          releaseBody: |
-            See the assets below to download and install Neutrino for your platform.
-
-            - **Windows** — `.msi` or `-setup.exe`
-            - **macOS** — `.dmg` (universal: Intel + Apple Silicon)
-            - **Linux** — `.AppImage`, `.deb`, or `.rpm`
-
-            Already running Neutrino 0.4 or later? Use the **Update** button in the app.
-          releaseDraft: false
-          prerelease: false
+          # Shown in the app's update dialog.
+          releaseBody: "What's new: https://github.com/${{ github.repository }}/releases/tag/${{ github.ref_name }}"
           args: ${{ matrix.args }}
+
+  publish:
+    name: Publish
+    needs: [draft, build]
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      RELEASE: repos/${{ github.repository }}/releases/${{ needs.draft.outputs.id }}
+    steps:
+      - name: Check installers and update manifest
+        run: |
+          gh api "$RELEASE" > release.json
+          jq -r '.assets[].name' release.json | sort | tee names.txt
+          for ext in .msi -setup.exe _universal.dmg .AppImage .deb .rpm; do
+            grep -q -- "$ext\$" names.txt || { echo "::error::no $ext file"; exit 1; }
+          done
+          asset=$(jq -r '.assets[] | select(.name == "latest.json") | .id' release.json)
+          gh api -H "Accept: application/octet-stream" \
+            "repos/$GITHUB_REPOSITORY/releases/assets/$asset" > latest.json
+          jq '{version, platforms: (.platforms | map_values(.url))}' latest.json
+          jq -e --arg tag "$GITHUB_REF_NAME" '
+            (.version == ($tag | ltrimstr("v"))) and
+            (["linux-x86_64", "windows-x86_64", "darwin-aarch64", "darwin-x86_64"] - (.platforms | keys) == []) and
+            ([.platforms[] | (.signature | length > 0) and (.url | contains("/download/\($tag)/"))] | all)
+          ' latest.json
+      - name: Publish the release
+        run: gh api -X PATCH "$RELEASE" -F draft=false -f make_latest=true --jq .html_url
