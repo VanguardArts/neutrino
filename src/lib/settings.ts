@@ -1,4 +1,6 @@
 import type { PlaybackMode, ReplayGainMode } from '../types';
+import { restoreBrowseMode, type BrowseMode } from './albums';
+import { restoreSort, type TrackSort } from './tracks';
 import { restorePanel, type PanelSettings } from './panes';
 import { ACCENTS, EQ_BAND_COUNT, type Accent, type Theme } from './constants';
 
@@ -17,6 +19,8 @@ export interface SavedState {
   replayGainPreamp: number;
   autoUpdateCheck: boolean;
   panel: PanelSettings;
+  sort: TrackSort;
+  browse: BrowseMode;
 }
 
 /** Settings restored from storage, with every field validated. */
@@ -33,6 +37,8 @@ export interface RestoredSettings {
   replayGainPreamp: number;
   autoUpdateCheck: boolean;
   panel: PanelSettings;
+  sort: TrackSort;
+  browse: BrowseMode;
 }
 
 /**
@@ -60,6 +66,8 @@ export function restoreSettings(saved: Partial<SavedState>): RestoredSettings {
     replayGainPreamp: typeof saved.replayGainPreamp === 'number' ? saved.replayGainPreamp : 0,
     autoUpdateCheck: saved.autoUpdateCheck !== false,
     panel: restorePanel(saved.panel),
+    sort: restoreSort(saved.sort),
+    browse: restoreBrowseMode(saved.browse),
   };
 }
 

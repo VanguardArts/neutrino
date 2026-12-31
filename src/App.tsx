@@ -1,11 +1,13 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { getVersion } from '@tauri-apps/api/app';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import type { MediaControlAction, Track } from './types';
 import { isTauri, showInFileManager } from './tauri';
 import { copyText } from './lib/clipboard';
-import { isUnderFolder } from './lib/tracks';
-import { cycleMode, modeFromRepeat } from './lib/queue';
+import { isUnderFolder, sortTracks } from './lib/tracks';
+import { countTracks } from './lib/drag';
+import { currentTrack as queuedTrack, cycleMode, modeFromRepeat } from './lib/queue';
+import type { BrowseMode } from './lib/albums';
 import { usePlayback } from './hooks/usePlayback';
 import { useLibrary } from './hooks/useLibrary';
 import { usePlaylists } from './hooks/usePlaylists';
@@ -15,6 +17,9 @@ import { useGlobalShortcuts } from './hooks/useGlobalShortcuts';
 import { useOpenedFiles } from './hooks/useOpenedFiles';
 import { useTauriEvent } from './hooks/useTauriEvent';
 import { useTrackDrag } from './hooks/useTrackDrag';
+import { useSession } from './hooks/useSession';
+import { useBrowse } from './hooks/useBrowse';
+import { useSleepTimer } from './hooks/useSleepTimer';
 import { usePanes } from './hooks/usePanes';
 import { useUpdater } from './hooks/useUpdater';
 import { PaneButtons } from './components/PaneButtons';
@@ -23,10 +28,13 @@ import { UpdateButton } from './components/UpdateButton';
 import { Header } from './components/Header';
 import { Sidebar } from './components/Sidebar';
 import { PlaylistHeader, TrackList } from './components/TrackList';
+import { BrowseBar, GroupHeader } from './components/BrowseBar';
+import { GroupGrid } from './components/GroupGrid';
 import { TrackMenu } from './components/TrackMenu';
 import type { TrackMenuRequest } from './components/TrackMenu';
-import { RightPanel } from './components/RightPanel';
+import { RightPanel, type DetailsTab } from './components/RightPanel';
 import { Transport } from './components/Transport';
+import { BatchTagEditor } from './BatchTagEditor';
 import { MetadataEditor } from './MetadataEditor';
 import { Equalizer } from './Equalizer';
 import { useToast } from './components/Toasts';
@@ -50,10 +58,17 @@ export default function App() {
     restoreVolume: playback.restoreVolume,
   });
   useTheme(settings.theme, settings.accent);
+  useSession(playback, settings.loaded);
+  const sleep = useSleepTimer(playback.pausePlayback);
+  const cancelSleep = () => {
+    sleep.cancel();
+    playback.setStopAfterCurrent(false);
+  };
   const updater = useUpdater(reportError, notify, settings.loaded && settings.autoUpdateCheck);
 
   const [appVersion, setAppVersion] = useState('');
   const [editingTrack, setEditingTrack] = useState<Track | null>(null);
+  const [batchTracks, setBatchTracks] = useState<Track[] | null>(null);
   const [eqOpen, setEqOpen] = useState(false);
 
   useEffect(() => {
@@ -63,20 +78,28 @@ export default function App() {
       .catch((e) => console.warn('[neutrino] version unavailable:', e));
   }, []);
 
-  const { tracks, activeFolder } = library;
+  const { activeFolder } = library;
+  const { sort } = settings;
+  const tracks = useMemo(() => sortTracks(library.tracks, sort), [library.tracks, sort]);
+  // Typing stays responsive in a large library; the list catches up after.
+  const query = useDeferredValue(library.search);
+  const inFolder = useMemo(
+    () => (activeFolder ? tracks.filter((t) => isUnderFolder(t.path, activeFolder)) : tracks),
+    [tracks, activeFolder],
+  );
+  const browse = useBrowse(inFolder, query, settings.browse);
+  const gridScroll = useRef(0);
+  const byPath = useMemo(() => new Map(tracks.map((t) => [t.path, t])), [tracks]);
   const { activePlaylist } = pl;
   const { player, playFrom } = playback;
 
-  // The list playback starts from: the open playlist, or the whole library.
-  const sourceList = activePlaylist ? activePlaylist.tracks : tracks;
+  // The list playback starts from: the open playlist, album, or artist, or the
+  // whole library.
+  const sourceList = activePlaylist?.tracks ?? browse.openGroup?.tracks ?? tracks;
 
-  // The list shown in the main pane: the active playlist, or the library
-  // filtered by search and (optionally) the selected folder.
-  const displayed = activePlaylist
-    ? activePlaylist.tracks
-    : activeFolder
-      ? library.visible.filter((t) => isUnderFolder(t.path, activeFolder))
-      : library.visible;
+  // The list shown in the main pane: the open playlist, or the library filtered
+  // by folder, search, and album or artist.
+  const displayed = activePlaylist?.tracks ?? browse.tracks;
 
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const selection = displayed.filter((t) => selected.has(t.path));
@@ -86,13 +109,13 @@ export default function App() {
   const { setPanel } = settings;
   const panes = usePanes(bodyRef, settings.panel, setPanel);
 
-  // Resolved from the backend's `player.path` so it survives switching between
-  // library and playlist views.
-  const currentTrack = useMemo(() => {
-    if (!player.path) return null;
-    const inPlaylist = activePlaylist?.tracks.find((t) => t.path === player.path);
-    return inPlaylist ?? tracks.find((t) => t.path === player.path) ?? null;
-  }, [player.path, activePlaylist, tracks]);
+  // The library has the latest tags; the queue may hold files outside of it.
+  const queued = queuedTrack(playback.queue);
+  const currentTrack = player.path
+    ? (byPath.get(player.path) ??
+      activePlaylist?.tracks.find((t) => t.path === player.path) ??
+      (queued?.path === player.path ? queued : null))
+    : null;
 
   const isPlaying = player.playing && currentTrack !== null;
 
@@ -109,15 +132,16 @@ export default function App() {
       if (unique.length === 0) return;
       const { loaded, list } = await addOpenedFiles(unique);
       if (loaded.length === 0) return;
-      const i = list.findIndex((t) => t.path === loaded[0].path);
-      if (i >= 0) await playFrom(list, i);
+      const sorted = sortTracks(list, sort);
+      const i = sorted.findIndex((t) => t.path === loaded[0].path);
+      if (i >= 0) await playFrom(sorted, i);
     },
-    [addOpenedFiles, playFrom],
+    [addOpenedFiles, playFrom, sort],
   );
   useOpenedFiles(applyOpenedPaths, reportError);
 
   useGlobalShortcuts({
-    togglePlay: () => void playback.togglePlay(sourceList),
+    togglePlay: () => playback.togglePlay(sourceList),
     stop: () => void playback.stopPlayback(),
     seekBy: playback.seekBy,
     seekStepSecs: settings.seekStepSecs,
@@ -130,10 +154,10 @@ export default function App() {
         playback.playOrResume(sourceList);
         break;
       case 'pause':
-        playback.pauseIfPlaying();
+        playback.pausePlayback();
         break;
       case 'playPause':
-        void playback.togglePlay(sourceList);
+        playback.togglePlay(sourceList);
         break;
       case 'stop':
         void playback.stopPlayback();
@@ -178,6 +202,7 @@ export default function App() {
   const startDrag = useTrackDrag((dragged, target) => {
     const paths = dragged.map((t) => t.path);
     if (target.kind === 'new') setDroppedPaths(paths);
+    else if (target.kind === 'row') void pl.reorder(paths, target.index);
     else void pl.addTracksTo(target.id, paths);
   });
   const createPlaylist = async (name: string) => {
@@ -196,28 +221,47 @@ export default function App() {
   const menuTracks = trackMenu?.tracks ?? [];
   const menuPaths = menuTracks.map((t) => t.path);
 
-  const { closePlaylist, openPlaylist, reloadOpenPlaylist } = pl;
-  const showLibrary = () => {
-    closePlaylist();
-    library.setActiveFolder(null);
-  };
-  const showFolder = (folder: string) => {
-    closePlaylist();
-    library.setActiveFolder(folder);
+  const [detailsTab, setDetailsTab] = useState<DetailsTab>('track');
+  const queueOpen = panes.visible.details && detailsTab === 'queue';
+  const toggleQueue = () => {
+    setDetailsTab('queue');
+    panes.setPane('details', !queueOpen);
   };
 
-  const { refreshTrack } = library;
-  const handleTagsSaved = useCallback(() => {
-    if (!editingTrack) return;
-    void refreshTrack(editingTrack.path);
-    void reloadOpenPlaylist();
-  }, [editingTrack, refreshTrack, reloadOpenPlaylist]);
+  const { closePlaylist, openPlaylist, reloadOpenPlaylist } = pl;
+  const { setOpenKey } = browse;
+  /** Shows the library, or one of its folders, from the top. */
+  const showFolder = (folder: string | null) => {
+    closePlaylist();
+    library.setActiveFolder(folder);
+    setOpenKey(null);
+    gridScroll.current = 0;
+  };
+  const setBrowseMode = (mode: BrowseMode) => {
+    settings.setBrowse(mode);
+    setOpenKey(null);
+    gridScroll.current = 0;
+  };
+  const search = (text: string) => {
+    library.setSearch(text);
+    setOpenKey(null);
+    gridScroll.current = 0;
+  };
+
+  const { refreshTracks } = library;
+  const handleTagsSaved = useCallback(
+    (paths: string[]) => {
+      void refreshTracks(paths);
+      void reloadOpenPlaylist();
+    },
+    [refreshTracks, reloadOpenPlaylist],
+  );
 
   return (
     <div className="flex h-screen flex-col bg-background text-foreground">
       <Header
         search={library.search}
-        onSearch={library.setSearch}
+        onSearch={search}
         onAddFolder={library.addFolder}
         settings={{
           theme: settings.theme,
@@ -258,13 +302,14 @@ export default function App() {
               ? `${activePlaylist.tracks.length} in playlist`
               : `${tracks.length} tracks`
           }
-          onShowLibrary={showLibrary}
+          onShowLibrary={() => showFolder(null)}
           onShowFolder={showFolder}
           onRemoveFolder={library.removeFolder}
           onOpenPlaylist={(id) => void openPlaylist(id)}
           onDeletePlaylist={(id) => void pl.remove(id)}
           onRenamePlaylist={(id, name) => void pl.rename(id, name)}
           onCreatePlaylist={createPlaylist}
+          onImportPlaylist={() => void pl.importFile()}
           droppedTrackCount={droppedPaths.length}
           onCancelCreate={() => setDroppedPaths([])}
         />
@@ -275,25 +320,50 @@ export default function App() {
               playlist={activePlaylist}
               onAddFiles={pl.addFiles}
               onAddFolder={pl.addFolder}
+              onExport={() => void pl.exportFile()}
               onClose={closePlaylist}
             />
           )}
-          <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-            <div className="overflow-y-auto">
-              <TrackList
-                tracks={displayed}
-                currentPath={currentTrack?.path ?? null}
-                view={activePlaylist ? 'playlist' : activeFolder ? 'folder' : 'library'}
-                libraryEmpty={tracks.length === 0}
-                onPlay={playTrack}
-                onAddFolder={library.addFolder}
-                onStartDrag={startDrag}
-                onOpenMenu={setTrackMenu}
-                selected={selected}
-                onSelect={setSelected}
-              />
-            </div>
-          </div>
+          {!activePlaylist && tracks.length > 0 && (
+            <BrowseBar mode={settings.browse} onMode={setBrowseMode} />
+          )}
+          {!activePlaylist && browse.openGroup && (
+            <GroupHeader
+              group={browse.openGroup}
+              onBack={() => setOpenKey(null)}
+              onPlay={() => void playFrom(sourceList, 0)}
+            />
+          )}
+          {!activePlaylist && browse.grid && inFolder.length > 0 ? (
+            <GroupGrid
+              key={`${settings.browse}:${activeFolder ?? ''}`}
+              groups={browse.grid}
+              onOpen={setOpenKey}
+              onStartDrag={startDrag}
+              onOpenMenu={setTrackMenu}
+              scrollMemory={gridScroll}
+            />
+          ) : (
+            <TrackList
+              // Another view starts at the top.
+              key={activePlaylist?.id ?? browse.openGroup?.key ?? activeFolder ?? ''}
+              tracks={displayed}
+              currentPath={currentTrack?.path ?? null}
+              view={activePlaylist ? 'playlist' : activeFolder ? 'folder' : 'library'}
+              libraryEmpty={tracks.length === 0}
+              onPlay={playTrack}
+              onAddFolder={library.addFolder}
+              onStartDrag={startDrag}
+              onOpenMenu={setTrackMenu}
+              selected={selected}
+              onSelect={setSelected}
+              sort={activePlaylist || browse.openGroup ? undefined : sort}
+              onSort={settings.setSort}
+              onReorder={
+                activePlaylist ? (paths, index) => void pl.reorder(paths, index) : undefined
+              }
+            />
+          )}
         </main>
 
         <RightPanel
@@ -303,7 +373,23 @@ export default function App() {
           split={settings.panel.split}
           onSplit={(split) => setPanel((p) => ({ ...p, split }))}
           onClosePane={(id) => panes.setPane(id, false)}
-          nowPlaying={{ track: currentTrack, artwork: playback.artwork, isPlaying }}
+          nowPlaying={{
+            track: currentTrack,
+            artwork: playback.artwork,
+            isPlaying,
+            positionSecs: player.positionSecs,
+            onSeek: playback.onSeek,
+          }}
+          tab={detailsTab}
+          onTab={setDetailsTab}
+          queue={{
+            queue: playback.queue,
+            latest: byPath,
+            onPlayQueued: playback.jumpToQueued,
+            onPlayUpcoming: playback.jumpToUpcoming,
+            onRemove: playback.removeQueued,
+            onClear: playback.clearQueued,
+          }}
           selection={selection}
           onPlay={playTrack}
           onEditTags={setEditingTrack}
@@ -319,8 +405,23 @@ export default function App() {
         onSeek={playback.onSeek}
         onCycleMode={() => playback.setMode(cycleMode(playback.mode))}
         onOpenEq={() => setEqOpen(true)}
+        sleep={{
+          minutesLeft: sleep.minutesLeft,
+          endOfTrack: playback.stopAfterCurrent,
+          onStart: (minutes) => {
+            playback.setStopAfterCurrent(false);
+            sleep.start(minutes);
+          },
+          onEndOfTrack: () => {
+            sleep.cancel();
+            playback.setStopAfterCurrent(true);
+          },
+          onCancel: cancelSleep,
+        }}
+        queueOpen={queueOpen}
+        onToggleQueue={toggleQueue}
         onPrev={playback.prev}
-        onTogglePlay={() => void playback.togglePlay(sourceList)}
+        onTogglePlay={() => playback.togglePlay(sourceList)}
         onNext={playback.next}
         onToggleMute={() => void playback.toggleMute()}
         onVolume={(v) => void playback.onVolume(v)}
@@ -337,8 +438,25 @@ export default function App() {
           onPlay={() =>
             menuTracks.length === 1 ? playTrack(menuTracks[0]) : void playFrom(menuTracks, 0)
           }
-          onEditTags={() => setEditingTrack(menuTracks[0])}
-          onShowInfo={() => panes.setPane('details', true)}
+          onPlayNext={() => {
+            playback.playNext(menuTracks);
+            notify(
+              menuTracks.length === 1
+                ? 'Playing next'
+                : `${countTracks(menuTracks.length)} play next`,
+            );
+          }}
+          onAddToQueue={() => {
+            playback.addToQueue(menuTracks);
+            notify(`Added ${countTracks(menuTracks.length)} to the queue`);
+          }}
+          onEditTags={() =>
+            menuTracks.length === 1 ? setEditingTrack(menuTracks[0]) : setBatchTracks(menuTracks)
+          }
+          onShowInfo={() => {
+            setDetailsTab('track');
+            panes.setPane('details', true);
+          }}
           onAddToPlaylist={(id) => void pl.addTracksTo(id, menuPaths)}
           onCreatePlaylist={(name) => pl.createWithTracks(name, menuPaths)}
           onRemoveFromPlaylist={activePlaylist ? () => void pl.removeTracks(menuPaths) : undefined}
@@ -360,6 +478,14 @@ export default function App() {
         <MetadataEditor
           track={editingTrack}
           onClose={() => setEditingTrack(null)}
+          onSaved={() => handleTagsSaved([editingTrack.path])}
+        />
+      )}
+
+      {batchTracks && (
+        <BatchTagEditor
+          tracks={batchTracks}
+          onClose={() => setBatchTracks(null)}
           onSaved={handleTagsSaved}
         />
       )}

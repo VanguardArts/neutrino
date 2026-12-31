@@ -10,6 +10,8 @@ import {
   PencilIcon,
   PlayIcon,
   PlusIcon,
+  QueueIcon,
+  SkipForwardIcon,
   XIcon,
 } from '../icons';
 import { MenuList, MenuPanel, MenuSurface } from './ContextMenu';
@@ -31,6 +33,8 @@ interface TrackMenuProps extends TrackMenuRequest {
   /** Set only while a playlist is shown. */
   onRemoveFromPlaylist?: () => void;
   onPlay: () => void;
+  onPlayNext: () => void;
+  onAddToQueue: () => void;
   onEditTags: () => void;
   /** Opens the details pane, even if it was closed. */
   onShowInfo: () => void;
@@ -54,10 +58,12 @@ export function TrackMenu(props: TrackMenuProps) {
       icon: <PlayIcon size={13} />,
       onSelect: props.onPlay,
     },
+    { label: 'Play next', icon: <SkipForwardIcon size={13} />, onSelect: props.onPlayNext },
+    { label: 'Add to queue', icon: <QueueIcon size={13} />, onSelect: props.onAddToQueue },
     {
       label: 'Edit tags…',
       icon: <PencilIcon size={13} />,
-      disabled: many,
+      separated: true,
       onSelect: props.onEditTags,
     },
     { label: 'Track info', icon: <InfoIcon size={13} />, onSelect: props.onShowInfo },

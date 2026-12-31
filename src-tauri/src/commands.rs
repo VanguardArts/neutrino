@@ -6,26 +6,27 @@
 //! Commands that do file I/O (scanning, tag reading/writing, artwork, playlist
 //! resolution) are `async` and run their work on the blocking thread pool:
 //! Tauri executes *synchronous* commands on the main thread, where a slow
-//! scan would freeze the window. Playback commands stay synchronous for now —
-//! they serialize on the player lock, and moving decoding off that lock needs
-//! a cancellation design (see `docs/ROADMAP.md`, R1).
+//! scan would freeze the window. The same goes for opening a file to play it;
+//! the remaining playback commands only take the player lock briefly.
 //!
 //! Every path received from the webview goes through [`crate::paths`] first.
 
 use std::sync::Mutex;
+use std::time::Duration;
 
 use tauri::{AppHandle, Manager, State};
 
 use crate::audio::{Player, PlayerState, ReplayGainMode};
 use crate::eq::EqSettings;
 use crate::error::{AppError, CmdResult};
+use crate::library::LibraryIndex;
 use crate::media::PlaybackMode as MediaPlaybackMode;
 use crate::metadata::{
-    read_artwork, read_metadata, scan_folder as scan, write_metadata, EditableTags, Track,
+    read_artwork, read_lyrics, read_metadata, write_metadata, EditableTags, TagChanges, Track,
     TrackMetadata,
 };
 use crate::paths::{resolve_audio_file, resolve_dir};
-use crate::playlist::{Playlist, PlaylistInfo};
+use crate::playlist::{Imported, Playlist, PlaylistInfo};
 use crate::spectrum::SpectrumFrame;
 use crate::store::StoreState;
 use crate::PendingFiles;
@@ -36,6 +37,8 @@ pub struct ReplayGainSettings {
     pub mode: String,
     pub preamp_db: f32,
 }
+
+const MAX_LYRICS_BYTES: u64 = 1024 * 1024;
 
 /// Runs blocking work on Tauri's blocking pool and flattens the join error.
 async fn blocking<T, F>(f: F) -> CmdResult<T>
@@ -82,11 +85,45 @@ fn metadata_err(e: String) -> AppError {
 
 // ---- library & tags ---------------------------------------------------------
 
+/// Finds every track in a folder. Files that have not changed since the last
+/// scan are not read again.
 #[tauri::command]
-pub async fn scan_folder(dir: String) -> CmdResult<Vec<Track>> {
+pub async fn scan_folder<R: tauri::Runtime>(
+    app: AppHandle<R>,
+    dir: String,
+) -> CmdResult<Vec<Track>> {
     blocking(move || {
         let root = resolve_dir(&dir)?;
-        scan(&root).map_err(AppError::io)
+        app.state::<LibraryIndex>()
+            .scan(&root)
+            .map_err(AppError::io)
+    })
+    .await
+}
+
+/// What the last scan of these folders found: instant, but maybe out of date.
+#[tauri::command]
+pub async fn library_cached<R: tauri::Runtime>(
+    app: AppHandle<R>,
+    dirs: Vec<String>,
+) -> CmdResult<Vec<Track>> {
+    blocking(move || {
+        // A folder that is gone, such as an unplugged drive, shows no tracks.
+        let dirs: Vec<_> = dirs.iter().filter_map(|d| resolve_dir(d).ok()).collect();
+        Ok(app.state::<LibraryIndex>().cached(&dirs))
+    })
+    .await
+}
+
+/// A thumbnail of a track's cover, for the album grid.
+#[tauri::command]
+pub async fn track_cover<R: tauri::Runtime>(
+    app: AppHandle<R>,
+    path: String,
+) -> CmdResult<Option<String>> {
+    blocking(move || {
+        let path = resolve_audio_file(&path)?;
+        Ok(app.state::<LibraryIndex>().cover(&path))
     })
     .await
 }
@@ -109,6 +146,22 @@ pub async fn read_track(path: String) -> CmdResult<Track> {
     .await
 }
 
+/// Reads several tracks, in order. Files that no longer exist are left out.
+#[tauri::command]
+pub async fn read_tracks<R: tauri::Runtime>(
+    app: AppHandle<R>,
+    paths: Vec<String>,
+) -> CmdResult<Vec<Track>> {
+    blocking(move || {
+        let paths: Vec<_> = paths
+            .iter()
+            .filter_map(|p| resolve_audio_file(p).ok())
+            .collect();
+        Ok(app.state::<LibraryIndex>().read(&paths))
+    })
+    .await
+}
+
 #[tauri::command]
 pub async fn track_metadata(path: String) -> CmdResult<TrackMetadata> {
     blocking(move || {
@@ -123,6 +176,36 @@ pub async fn write_track_metadata(path: String, edits: EditableTags) -> CmdResul
     blocking(move || {
         resolve_audio_file(&path)?;
         write_metadata(&path, edits).map_err(|e| classify(&path, e, metadata_err))
+    })
+    .await
+}
+
+/// Changes only the given tags of a file. For editing several tracks at once.
+#[tauri::command]
+pub async fn update_track_tags(path: String, changes: TagChanges) -> CmdResult<()> {
+    blocking(move || {
+        resolve_audio_file(&path)?;
+        write_metadata(&path, changes).map_err(|e| classify(&path, e, metadata_err))
+    })
+    .await
+}
+
+/// A track's lyrics: an `.lrc` file of the same name next to it, or else the
+/// ones in its tags.
+#[tauri::command]
+pub async fn track_lyrics(path: String) -> CmdResult<Option<String>> {
+    blocking(move || {
+        let file = resolve_audio_file(&path)?;
+        for ext in ["lrc", "LRC"] {
+            let lrc = file.with_extension(ext);
+            if lrc.is_file() {
+                match crate::textfile::read(&lrc, MAX_LYRICS_BYTES) {
+                    Ok(text) => return Ok(Some(text)),
+                    Err(e) => eprintln!("[neutrino] lyrics file: {}", e.message),
+                }
+            }
+        }
+        read_lyrics(&file).map_err(|e| classify(&path, e, metadata_err))
     })
     .await
 }
@@ -156,12 +239,46 @@ pub fn take_opened_files(state: State<'_, PendingFiles>) -> CmdResult<Vec<String
 
 // ---- playback ---------------------------------------------------------------
 
+// Opening a file can take a while (Opus, WavPack, and APE are decoded whole), so
+// it runs on the blocking pool without holding the player lock. `request` numbers
+// come from the UI and increase; an older request never replaces a newer one.
+
+/// Plays a file, optionally from a position or paused there. Resolves to the id
+/// of the new source, or `null` when a newer request took over.
 #[tauri::command]
-pub fn play(player: State<'_, Mutex<Player>>, path: String) -> CmdResult<()> {
-    resolve_audio_file(&path)?;
-    lock_player(&player)?
-        .play(&path)
-        .map_err(|e| classify(&path, e, decode_err))
+pub async fn play<R: tauri::Runtime>(
+    app: AppHandle<R>,
+    path: String,
+    request: u64,
+    start_secs: Option<f64>,
+    paused: Option<bool>,
+) -> CmdResult<Option<u64>> {
+    let start = start_position(start_secs)?;
+    blocking(move || {
+        let player = app.state::<Mutex<Player>>();
+        let Some(loader) = lock_player(&player)?.begin_play(request) else {
+            return Ok(None);
+        };
+        let loaded = resolve_audio_file(&path).and_then(|_| {
+            loader
+                .load(&path)
+                .map_err(|e| classify(&path, e, decode_err))
+        });
+        let mut player = lock_player(&player)?;
+        match loaded {
+            Ok(loaded) => Ok(player.finish_play(request, loaded, start, paused.unwrap_or(false))),
+            Err(e) if player.play_is_current(request) => Err(e),
+            Err(_) => Ok(None),
+        }
+    })
+    .await
+}
+
+fn start_position(secs: Option<f64>) -> CmdResult<Duration> {
+    let secs = secs.unwrap_or(0.0);
+    require_finite("start position", secs)?;
+    Duration::try_from_secs_f64(secs.max(0.0))
+        .map_err(|e| AppError::invalid(format!("start position: {e}")))
 }
 
 #[tauri::command]
@@ -170,12 +287,40 @@ pub fn pause(player: State<'_, Mutex<Player>>) -> CmdResult<()> {
     Ok(())
 }
 
+/// Makes `path` (or nothing) follow the source `after` without a gap, replacing
+/// what was queued there. Resolves to the id of the queued source, or `null`
+/// when nothing was queued.
 #[tauri::command]
-pub fn enqueue_next(player: State<'_, Mutex<Player>>, path: String) -> CmdResult<()> {
-    resolve_audio_file(&path)?;
-    lock_player(&player)?
-        .enqueue_next(&path)
-        .map_err(|e| classify(&path, e, decode_err))
+pub async fn enqueue_next<R: tauri::Runtime>(
+    app: AppHandle<R>,
+    path: Option<String>,
+    after: u64,
+    request: u64,
+) -> CmdResult<Option<u64>> {
+    blocking(move || {
+        let player = app.state::<Mutex<Player>>();
+        let Some(loader) = lock_player(&player)?.begin_next(request) else {
+            return Ok(None);
+        };
+        let loaded = path
+            .map(|path| {
+                resolve_audio_file(&path)?;
+                loader
+                    .load(&path)
+                    .map_err(|e| classify(&path, e, decode_err))
+            })
+            .transpose();
+        let mut player = lock_player(&player)?;
+        match loaded {
+            Ok(next) => Ok(player.finish_next(request, after, next)),
+            Err(e) => {
+                // Whatever was queued before is not wanted any more either.
+                player.finish_next(request, after, None);
+                Err(e)
+            }
+        }
+    })
+    .await
 }
 
 #[tauri::command]
@@ -185,8 +330,8 @@ pub fn resume(player: State<'_, Mutex<Player>>) -> CmdResult<()> {
 }
 
 #[tauri::command]
-pub fn stop(player: State<'_, Mutex<Player>>) -> CmdResult<()> {
-    lock_player(&player)?.stop();
+pub fn stop(player: State<'_, Mutex<Player>>, request: u64) -> CmdResult<()> {
+    lock_player(&player)?.stop(request);
     Ok(())
 }
 
@@ -325,20 +470,57 @@ pub fn playlist_rename(store: State<'_, StoreState>, id: String, name: String) -
 /// Resolves every entry's tags, so it runs off the main thread.
 #[tauri::command]
 pub async fn playlist_get<R: tauri::Runtime>(app: AppHandle<R>, id: String) -> CmdResult<Playlist> {
-    blocking(move || crate::playlist::get(&app.state::<StoreState>(), &id)).await
+    blocking(move || {
+        crate::playlist::get(
+            &app.state::<StoreState>(),
+            &app.state::<LibraryIndex>(),
+            &id,
+        )
+    })
+    .await
 }
 
+/// Creates a playlist from an M3U file.
 #[tauri::command]
-pub fn playlist_set_tracks(
+pub async fn playlist_import<R: tauri::Runtime>(
+    app: AppHandle<R>,
+    file: String,
+) -> CmdResult<Imported> {
+    blocking(move || crate::playlist::import(&app.state::<StoreState>(), &file)).await
+}
+
+/// Writes a playlist to an M3U file. Returns the path written.
+#[tauri::command]
+pub async fn playlist_export<R: tauri::Runtime>(
+    app: AppHandle<R>,
+    id: String,
+    file: String,
+) -> CmdResult<String> {
+    blocking(move || {
+        crate::playlist::export(
+            &app.state::<StoreState>(),
+            &app.state::<LibraryIndex>(),
+            &id,
+            &file,
+        )
+        .map(|p| p.to_string_lossy().into_owned())
+    })
+    .await
+}
+
+/// Moves entries before `before` (or to the end), within the stored list.
+#[tauri::command]
+pub fn playlist_move_tracks(
     store: State<'_, StoreState>,
     id: String,
     paths: Vec<String>,
-) -> CmdResult<PlaylistInfo> {
-    crate::playlist::set_tracks(&store, &id, paths)
+    before: Option<String>,
+) -> CmdResult<()> {
+    crate::playlist::move_tracks(&store, &id, &paths, before.as_deref())
 }
 
-/// Appends to the stored list (deduped). Prefer this over `playlist_set_tracks`
-/// for "add", so entries whose files are temporarily missing are kept.
+/// Appends to the stored list (deduped). The UI never sends a whole list
+/// back, because entries whose files are temporarily missing are hidden from it.
 #[tauri::command]
 pub fn playlist_add_tracks(
     store: State<'_, StoreState>,

@@ -10,6 +10,8 @@ mod commands;
 mod decoder;
 mod eq;
 mod error;
+mod library;
+mod m3u;
 mod media;
 mod metadata;
 mod paths;
@@ -17,12 +19,14 @@ mod playlist;
 mod safe_write;
 mod spectrum;
 mod store;
+mod textfile;
 
 use std::sync::Mutex;
 
 use tauri::{Emitter, Manager};
 
 use crate::audio::Player;
+use crate::library::LibraryIndex;
 use crate::store::StoreState;
 
 /// Buffers audio file paths opened from outside the app (via a double-click in
@@ -50,10 +54,15 @@ fn audio_args(args: impl IntoIterator<Item = String>, cwd: &std::path::Path) -> 
 fn with_commands<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
     builder.invoke_handler(tauri::generate_handler![
         commands::scan_folder,
+        commands::library_cached,
+        commands::track_cover,
         commands::track_artwork,
         commands::read_track,
+        commands::read_tracks,
         commands::track_metadata,
         commands::write_track_metadata,
+        commands::update_track_tags,
+        commands::track_lyrics,
         commands::take_opened_files,
         commands::play,
         commands::pause,
@@ -77,7 +86,9 @@ fn with_commands<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builde
         commands::playlist_delete,
         commands::playlist_rename,
         commands::playlist_get,
-        commands::playlist_set_tracks,
+        commands::playlist_move_tracks,
+        commands::playlist_import,
+        commands::playlist_export,
         commands::playlist_add_tracks,
         commands::playlist_remove_tracks,
         commands::show_in_file_manager,
@@ -123,6 +134,7 @@ pub fn run() {
 
             let data_dir = app.path().app_data_dir().map_err(std::io::Error::other)?;
             app.manage(StoreState::new(data_dir.clone()));
+            app.manage(LibraryIndex::new(data_dir.clone()));
 
             // Cold-start: files passed on the command line (double-clicking a
             // file when Neutrino is the default handler). The frontend drains

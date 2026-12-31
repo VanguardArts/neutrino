@@ -4,9 +4,11 @@ export interface Track {
   title: string;
   artist?: string | null;
   album?: string | null;
+  albumArtist?: string | null;
   genre?: string | null;
   year?: number | null;
   trackNumber?: number | null;
+  discNumber?: number | null;
   durationSecs: number;
 }
 
@@ -17,7 +19,8 @@ export interface PlayerState {
   paused: boolean;
   playing: boolean;
   volume: number;
-  queueDepth: number;
+  /** Identifies the audible source; changes even when the same file repeats. */
+  sourceId: number | null;
 }
 
 export type PlaybackMode = 'normal' | 'shuffle' | 'repeat' | 'repeat-one';

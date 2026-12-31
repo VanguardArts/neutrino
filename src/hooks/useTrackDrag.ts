@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useSyncExternalStore } from 'react';
 import type { PointerEvent as ReactPointerEvent } from 'react';
 import type { Track } from '../types';
-import { edgeScrollStep, exceedsThreshold, parseDropTarget } from '../lib/drag';
+import { edgeScrollStep, encodeDropTarget, exceedsThreshold, parseDropTarget } from '../lib/drag';
+import { gapAt } from '../lib/rows';
 import type { DropTarget } from '../lib/drag';
 import { useLatest } from './useLatest';
 
@@ -44,7 +45,8 @@ export function onDragMove(listener: (x: number, y: number) => void): () => void
 export type StartTrackDrag = (e: ReactPointerEvent, getTracks: () => Track[]) => void;
 
 /**
- * Dragging tracks onto `data-drop-target` elements with pointer events. HTML5
+ * Dragging tracks onto `data-drop-target` elements, or between the rows of a
+ * `data-drop-rows` element, with pointer events. HTML5
  * drag and drop is not used because Tauri's native file-drop handler disables
  * it in the Windows webview.
  *
@@ -71,7 +73,7 @@ export function useTrackDrag(
 
       const updateTarget = () => {
         const el = document.elementFromPoint(x, y);
-        const over = el?.closest<HTMLElement>('[data-drop-target]')?.dataset.dropTarget ?? null;
+        const over = targetAt(el, y);
         if (current && current.over !== over) setDrag({ ...current, over });
       };
 
@@ -154,6 +156,19 @@ export function useTrackDrag(
     },
     [latestDrop],
   );
+}
+
+/** The encoded drop target at an element, or the gap between two of its rows. */
+function targetAt(el: Element | null, y: number): string | null {
+  const target = el?.closest<HTMLElement>('[data-drop-target], [data-drop-rows]');
+  if (!target) return null;
+  const { dropTarget, dropRows, rowHeight } = target.dataset;
+  if (dropRows === undefined) return dropTarget ?? null;
+  const top = target.getBoundingClientRect().top;
+  return encodeDropTarget({
+    kind: 'row',
+    index: gapAt(y - top, Number(dropRows), Number(rowHeight)),
+  });
 }
 
 /** Swallows the click the browser fires right after a drag's button release. */

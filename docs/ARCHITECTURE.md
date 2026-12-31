@@ -14,7 +14,9 @@ tauri.ts     ───────────┘               ├─ audio.rs 
                                         ├─ decoder.rs symphonia / opus / wv / ape
                                         ├─ spectrum.rs FFT tap for the visualizer
                                         ├─ eq.rs      10-band biquad EQ
-                                        ├─ metadata.rs lofty tags, art, scan
+                                        ├─ library.rs saved index, thumbnails
+                                        ├─ m3u.rs     playlist files
+                                        ├─ metadata.rs lofty tags, art, lyrics
                                         ├─ store.rs   SQLite key-value store
                                         ├─ playlist.rs playlists in the store
                                         └─ media.rs   MPRIS / SMTC / Now Playing
@@ -25,7 +27,8 @@ tauri.ts     ───────────┘               ├─ audio.rs 
 - **`App.tsx`** is only the composition root: it wires hooks to components.
 - **Hooks** own state and side effects:
   - `usePlayback` handles the play queue, transport actions, the 500 ms
-    `get_state` poll, and gapless preroll.
+    `get_state` poll, and lining up the next track.
+  - `useSession` saves the queue and position, and restores them at launch.
   - `useLibrary` handles folders, scanning, search, and externally opened
     files.
   - `usePlaylists` lists playlists and adds or removes tracks.
@@ -37,8 +40,8 @@ tauri.ts     ───────────┘               ├─ audio.rs 
     details) are shown, from the saved toggles and the window size.
 - **Components** (`components/`) are presentational. The only local state
   they keep is UI-only (selection, popover open, frame view).
-- **`lib/`** holds pure, unit-tested logic: queue ordering
-  (`prerollIndex` / `nextIndex` / `prevIndex`), track sorting, merging, and
+- **`lib/`** holds pure, unit-tested logic: the play queue
+  (`queue.ts`), track sorting, merging, and
   filtering, settings validation, and error formatting.
 - **Errors.** Every failure goes to `reportError(context, err)`, which logs
   it and shows a toast (`components/Toasts.tsx`). `ErrorBoundary` catches
@@ -56,7 +59,8 @@ tauri.ts     ───────────┘               ├─ audio.rs 
 - Tags are written to a temporary copy that is checked and then renamed over
   the original (`safe_write.rs`), so a failed save or a playing track is safe.
 - Commands that touch the filesystem are `async` and run on the blocking
-  pool. Player commands are synchronous and serialize on `Mutex<Player>`.
+  pool. The other player commands are synchronous and only take the
+  `Mutex<Player>` lock briefly.
 - Events: `open-file` (`string[]`, from the single-instance plugin or a
   macOS open event) and `media-control` (`{ action, … }`, from the OS media
   widget).
@@ -81,12 +85,16 @@ file ─▶ Decoder ─▶ TapSource ─▶ EqualizerSource ─▶ GainSource �
   works around a rodio 0.19 `byte_len` bug), and it only feeds packets from
   the selected track to the codec. A read error or end of stream ends the
   source cleanly.
+- **Loading.** Opening a file can be slow, so `play` and `enqueue_next` do it
+  on the blocking pool without holding the player lock. The UI numbers its
+  requests, and a request that is no longer the newest when its file is ready
+  is dropped.
 - **Gapless playback.** `play` stops the sink and appends one source.
-  `enqueue_next` appends another without stopping. `Player` records each
-  appended path, and the audible one is `queue[queue.len() - sink.len()]`
-  (`audible_index`). The frontend's poll sees the path change and updates the
-  UI. When `queueDepth < 1` it prerolls the next track, choosing it with
-  `prerollIndex` for the current mode.
+  `enqueue_next` makes another follow a given source without stopping it.
+  rodio cannot remove a queued source, so replacing one sets its cancel flag
+  (`CancelSource`): it then ends before its first sample. Each source has an
+  id, reported by `get_state`; the frontend sees it change and moves its queue
+  on. Whenever the queue or mode changes, it lines up the next track again.
 - **EQ.** Coefficients are rebuilt lazily on the audio thread when the
   shared gains change. Bands at or above 0.45·fs are bypassed.
 - **ReplayGain** is read from tags when a source is built
@@ -106,8 +114,11 @@ runs SQL.
 - `playlists/<id>` holds `{ name, paths[] }`. Paths are resolved to tracks
   when a playlist is read, and missing files are hidden but kept in storage.
 
-The track list itself is not persisted. Every folder is rescanned at
-startup (see ROADMAP R3).
+`library.rs` keeps the tags and cover thumbnails of scanned files in a separate
+`library.sqlite3`. It is a cache: a file is read again when its size or
+modification time changes, a damaged index is started over, and raising
+`VERSION` discards it. At launch the UI shows `library_cached` at once, then
+runs `scan_folder`, which reads only new and changed files.
 
 ## Updates
 

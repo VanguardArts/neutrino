@@ -33,6 +33,7 @@ symphonia = { version = "0.5", default-features = false, features = [
 lofty = "0.22"
 base64 = "0.22"
 rustfft = "6"
+image = { version = "0.25", default-features = false, features = ["gif", "jpeg", "png", "webp"] }
 playwire = "2"
 
 # Additional pure-Rust decoders for formats Symphonia 0.5 does not support.
