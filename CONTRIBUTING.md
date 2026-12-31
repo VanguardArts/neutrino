@@ -75,9 +75,10 @@ cargo test
 1. Bump the version in `package.json`, `src-tauri/Cargo.toml`, and
    `src-tauri/tauri.conf.json`.
 2. Move `[Unreleased]` in `CHANGELOG.md` to the new version and date.
-3. Tag `vX.Y.Z` on `main` and push the tag. `release.yml` builds, signs,
-   and publishes the installers plus `latest.json`, which is what makes the
-   **Update** button appear in installed copies.
+3. Tag `vX.Y.Z` on `main` and push the tag. `release.yml` builds and
+   signs the installers and `latest.json` into a draft, and publishes it only
+   when every platform is complete. That makes the **Update** button appear in
+   installed copies.
 
 ### Updater signing key
 
