@@ -22,6 +22,20 @@ Built by [Vanguard Arts SRL](https://vanguardarts.vip/).
 
 ---
 
+## 🖥️ Screenshots
+
+![Album grid with the Halo visualizer and the play queue](docs/screenshots/albums.png)
+
+| Lyrics that follow the song | Artists and the Spectrum visualizer |
+| --- | --- |
+| ![An open album with timed lyrics beside it](docs/screenshots/lyrics.png) | ![Artist grid with the Spectrum visualizer](docs/screenshots/artists-visualizer.png) |
+
+| Light theme and track details | 10-band equalizer |
+| --- | --- |
+| ![Track list in the light theme with a selected track's details](docs/screenshots/light-theme.png) | ![Equalizer window with ten sliders](docs/screenshots/equalizer.png) |
+
+<sub>Neutrino 0.6.0 on Linux, with made-up sample music.</sub>
+
 ## ✨ Features
 
 - **Plays the formats you already have** — MP3 (MP1/MP2), FLAC, OGG/Vorbis, Opus,
@@ -76,10 +90,6 @@ Built by [Vanguard Arts SRL](https://vanguardarts.vip/).
 > 3990), which covers the vast majority of APE files in circulation; older
 > 3.95–3.98 files are not yet decodable. Opus playback is mono/stereo (surround
 > mapping families are not yet supported).
-
-## 🖥️ Screenshots
-
-*Coming soon.*
 
 ## 📦 Install
 
