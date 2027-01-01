@@ -22,6 +22,9 @@ GitHub Releases, which you can turn off in Settings.
 
 Built by [Vanguard Arts SRL](https://vanguardarts.vip/).
 
+> **Status: feature complete.** No new features are planned. Neutrino still gets
+> fixes for bugs, security problems and new system versions.
+
 ---
 
 ## 🖥️ Screenshots
