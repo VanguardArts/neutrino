@@ -13,9 +13,14 @@ npm install
 npm run tauri:dev
 ```
 
+## What we accept
+
+Neutrino is feature complete, so new features are not being added. Fixes for
+bugs, security problems and new system versions are welcome. Open an issue
+first for anything larger than a small fix.
+
 Read [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) before making larger
-changes. [`docs/ROADMAP.md`](docs/ROADMAP.md) lists planned work. Pick an
-item, or open an issue first for anything not on it.
+changes. [`docs/ROADMAP.md`](docs/ROADMAP.md) is frozen and kept as a record.
 
 ## Before you open a pull request
 

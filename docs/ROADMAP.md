@@ -1,5 +1,9 @@
 # Neutrino — Roadmap to a flagship player
 
+> **Frozen on 2027-01-01.** Neutrino is feature complete, and this list is kept
+> as a record, not as a plan. Open items may still be picked up if they fix a
+> bug, a security problem or support for a new system version.
+
 Derived from [`CODE_REVIEW.md`](CODE_REVIEW.md). Items are ordered by value per
 unit of risk. Scope: **S** < 1 day, **M** 1–3 days, **L** about a week,
 **XL** more than a week. Items already done on the `review/flagship-hardening`
