@@ -18,6 +18,8 @@ server, and no telemetry. The only network request Neutrino makes is the
 update check, an anonymous download of `latest.json` from this repository's
 GitHub Releases, which you can turn off in Settings.
 
+📱 There is also [**Neutrino for Android**](https://github.com/VanguardArts/neutrino-android).
+
 Built by [Vanguard Arts SRL](https://vanguardarts.vip/).
 
 ---
